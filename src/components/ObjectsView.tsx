@@ -712,6 +712,10 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
               onKeyDown={(e) => {
                 if (e.key === "Enter") saveSearchTerm(search);
               }}
+              aria-label={t(
+                "catalogSearchPlaceholder",
+                "Buscar por nome, cor, marca, local ou QR..."
+              )}
               placeholder={t(
                 "catalogSearchPlaceholder",
                 "Buscar por nome, cor, marca, local ou QR..."
@@ -749,6 +753,7 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
 
           <button
             type="button"
+            aria-expanded={isAdvancedFiltersOpen}
             onClick={() => {
               vibrateClick();
               setIsAdvancedFiltersOpen(!isAdvancedFiltersOpen);
@@ -826,6 +831,7 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => {
                   vibrateClick();
                   setFilterType(tab.id);
@@ -853,6 +859,7 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
           <button
             type="button"
+            aria-pressed={selectedCategory === "TODAS"}
             onClick={() => {
               vibrateClick();
               setSelectedCategory("TODAS");
@@ -871,6 +878,7 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
               <button
                 key={cat.name}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => {
                   vibrateClick();
                   setSelectedCategory(isSelected ? "TODAS" : cat.name);
@@ -893,10 +901,11 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
         <div className="p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label htmlFor="objects-filter-block" className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 {t("campusBlock", "Bloco do Campus")}
               </label>
               <UISelect
+                id="objects-filter-block"
                 aria-label={t("campusBlock", "Bloco do Campus")}
                 value={selectedCampusBlock}
                 onChange={(e) => setSelectedCampusBlock(e.target.value)}
@@ -911,10 +920,12 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label htmlFor="objects-filter-location" className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 {t("specificLocation", "Sala ou Local Específico")}
               </label>
               <UISelect
+                id="objects-filter-location"
+                aria-label={t("specificLocation", "Sala ou Local Específico")}
                 value={selectedLocation}
                 onChange={(e) => setSelectedLocation(e.target.value)}
                 className="text-xs"
@@ -933,10 +944,11 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label htmlFor="objects-filter-period" className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 {t("period", "Período")}
               </label>
               <UISelect
+                id="objects-filter-period"
                 aria-label={t("period", "Período")}
                 value={selectedTimePreset}
                 onChange={(e) => {
@@ -958,10 +970,11 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label htmlFor="objects-filter-sort" className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 {t("sorting", "Ordenação")}
               </label>
               <UISelect
+                id="objects-filter-sort"
                 aria-label={t("sorting", "Ordenação")}
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as any)}
@@ -975,14 +988,15 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 {t("predominantColor", "Cor predominante")}
-              </label>
+              </span>
               <div className="flex flex-wrap gap-1.5">
                 {colorsList.map((col) => (
                   <button
                     key={col}
                     type="button"
+                    aria-pressed={selectedColor === col}
                     onClick={() => {
                       vibrateClick();
                       setSelectedColor(col);
@@ -1085,8 +1099,8 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
         )}
 
         {catalogDisplay.mode === "online-loading" ? (
-          <div className="py-12 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
-            <RefreshCw className="w-6 h-6 animate-spin text-[#16845B]" />
+          <div role="status" aria-live="polite" className="py-12 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
+            <RefreshCw className="w-6 h-6 animate-spin text-[#16845B]" aria-hidden="true" />
             <p className="text-sm font-medium">{t("loadingCatalog", "Carregando catálogo de objetos...")}</p>
           </div>
         ) : filteredItems.length === 0 ? (
@@ -1169,7 +1183,7 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
                         data-item-id={item.id}
                         data-selected={isSelected ? "true" : "false"}
                         aria-selected={isSelectableMode ? isSelected : undefined}
-                        tabIndex={isSelectableMode ? 0 : undefined}
+                        tabIndex={0}
                         onClick={() => {
                           if (isSelectableMode) {
                             vibrateClick();
@@ -1179,13 +1193,14 @@ export const ObjectsView: React.FC<ObjectsViewProps> = ({
                           }
                         }}
                         onKeyDown={(e) => {
-                          if (
-                            isSelectableMode &&
-                            (e.key === " " || e.key === "Enter")
-                          ) {
+                          if (e.key === " " || e.key === "Enter") {
                             e.preventDefault();
-                            vibrateClick();
-                            handleToggleSelectItem(item.id, !isSelected);
+                            if (isSelectableMode) {
+                              vibrateClick();
+                              handleToggleSelectItem(item.id, !isSelected);
+                            } else {
+                              handleItemClick(item);
+                            }
                           }
                         }}
                         className={`cursor-pointer transition-colors ${

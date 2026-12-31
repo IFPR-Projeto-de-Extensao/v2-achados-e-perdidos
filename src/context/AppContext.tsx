@@ -32,7 +32,8 @@ import {
   sortUsersByCreationDesc,
   isAccountBlocked,
   isUserAccountActive,
-  parseLocalDateTimeInput,
+  buildUserStatusTransitionData,
+  type UserStatusTransitionData,
 } from "../lib/accountStatusUtils";
 import {
   canOperateFormalReturn,
@@ -54,6 +55,7 @@ import {
   canSubscribeUsersDirectory,
   canSubscribeStaffLogs,
   canSubscribeAdminOnlyLogs,
+  getCatalogSubscriptionMode,
   getClaimsListenerScope,
   getNotificationsListenerScope,
 } from "../lib/listenerGuards";
@@ -65,8 +67,11 @@ import { fetchAllPaginatedPublicRecords } from "../lib/publicApiPagination";
 import {
   sanitizePublicItemProjection,
   sanitizePublicHistoryLogs,
+  sanitizePublicRegisteredByName,
+  sanitizePublicDestinationResponsible,
   mergeItemWithPrivateRecord,
   buildFirestoreItemCreatePayload,
+  buildUpdateItemWritePlan,
 } from "../lib/itemPrivacyUtils";
 import {
   evaluateItemRegistrationEligibility,
@@ -194,6 +199,7 @@ import {
   sendRealtimeMatchPushAlert,
   playNotificationChime,
   setupFCMForegroundListener,
+  isFCMConfigured,
 } from "../lib/fcm";
 import { isGenericAvatar, getSafeAvatarUrl, isCustomUploadedAvatar, getGoogleProviderPhoto } from "../lib/avatarUtils";
 import {
@@ -618,118 +624,7 @@ export function isPersistedUserDocActive(docData: Partial<User> | Record<string,
   return isUserAccountActive(docData as Partial<User>) && !isAccountBlocked(docData as Partial<User>);
 }
 
-export interface UserStatusTransitionData {
-  firestorePayload: Record<string, any>;
-  applyToLocalUser: (prevUser: User) => User;
-  parsedSuspendedUntil: Date | null;
-  trimmedReason: string;
-}
-
-/**
- * Pure builder for updateUserStatus() Firestore payload + React local-state merger.
- * - Fails loudly when an invalid `suspendedUntil` deadline is provided.
- * - Writes `active: true` and `deleteField()` for `suspendedUntil` + `blockExpiresAt` on reactivation.
- * - Clears residual `blockExpiresAt` on suspend/ban as well so no leftover block unlocks an
- *   indefinite suspension or violates Firestore Rules.
- * - Never injects `undefined` properties into React state (deletes cleared keys cleanly).
- */
-export function buildUserStatusTransitionData(params: {
-  newStatus: AccountStatus;
-  reason?: string;
-  suspendedUntil?: string | Date | Timestamp | null;
-  actorId: string;
-  actorName: string;
-  actorEmail: string;
-  nowIso?: string;
-}): UserStatusTransitionData {
-  const { newStatus, reason, suspendedUntil, actorId, actorName, actorEmail } = params;
-  if (newStatus !== "active" && newStatus !== "suspended" && newStatus !== "banned") {
-    throw new Error(`Status de conta inválido: '${String(newStatus)}'.`);
-  }
-
-  const nowIso = params.nowIso || new Date().toISOString();
-  const trimmedReason = typeof reason === "string" ? reason.trim() : "";
-
-  let parsedSuspendedUntil: Date | null = null;
-  if (newStatus === "suspended" && suspendedUntil !== undefined) {
-    if (suspendedUntil === null) {
-      throw new Error("Prazo de suspensão inválido (null). Informe uma data futura válida ou escolha suspensão por tempo indeterminado.");
-    }
-    if (typeof suspendedUntil === "string") {
-      const trimmedDeadline = suspendedUntil.trim();
-      if (!trimmedDeadline) {
-        throw new Error("Prazo de suspensão vazio. Informe uma data futura válida ou escolha suspensão por tempo indeterminado.");
-      }
-      const isLocalInput = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(trimmedDeadline);
-      parsedSuspendedUntil = isLocalInput
-        ? parseLocalDateTimeInput(trimmedDeadline)
-        : safeParseDate(trimmedDeadline);
-    } else {
-      parsedSuspendedUntil = safeParseDate(suspendedUntil);
-    }
-
-    if (!parsedSuspendedUntil || Number.isNaN(parsedSuspendedUntil.getTime()) || parsedSuspendedUntil.getTime() <= 0) {
-      throw new Error("Prazo de suspensão inválido: informe uma data válida no futuro ou escolha suspensão por tempo indeterminado.");
-    }
-  }
-
-  const firestoreSuspendedUntil =
-    newStatus === "suspended" && parsedSuspendedUntil
-      ? Timestamp.fromDate(parsedSuspendedUntil)
-      : deleteField();
-
-  const firestoreReason = trimmedReason ? trimmedReason : deleteField();
-
-  const firestorePayload: Record<string, any> = sanitizeFirestoreData({
-    status: newStatus,
-    ...(newStatus === "active" || newStatus === "suspended" ? { active: true } : {}),
-    statusUpdatedAt: nowIso,
-    statusUpdatedBy: actorName || actorEmail || "Administrador",
-    statusChangedAt: nowIso,
-    statusChangedBy: actorId,
-    statusChangedByName: actorName || actorEmail || "Administrador",
-    statusChangedByEmail: actorEmail || "",
-    statusReason: firestoreReason,
-    suspendedUntil: firestoreSuspendedUntil,
-    blockExpiresAt: deleteField(),
-  });
-
-  const applyToLocalUser = (prevUser: User): User => {
-    const nextUser: Record<string, any> = {
-      ...prevUser,
-      status: newStatus,
-      ...(newStatus === "active" || newStatus === "suspended" ? { active: true } : {}),
-      statusUpdatedAt: nowIso,
-      statusUpdatedBy: actorName || actorEmail || "Administrador",
-      statusChangedAt: nowIso,
-      statusChangedBy: actorId,
-      statusChangedByName: actorName || actorEmail || "Administrador",
-      statusChangedByEmail: actorEmail || "",
-    };
-
-    if (trimmedReason) {
-      nextUser.statusReason = trimmedReason;
-    } else {
-      delete nextUser.statusReason;
-    }
-
-    if (newStatus === "suspended" && parsedSuspendedUntil) {
-      nextUser.suspendedUntil = Timestamp.fromDate(parsedSuspendedUntil);
-    } else {
-      delete nextUser.suspendedUntil;
-    }
-
-    delete nextUser.blockExpiresAt;
-    return nextUser as User;
-  };
-
-  return {
-    firestorePayload,
-    applyToLocalUser,
-    parsedSuspendedUntil,
-    trimmedReason,
-  };
-}
+export { buildUserStatusTransitionData, type UserStatusTransitionData };
 
 export function isPersistedDocEligibleForItemWrite(docData: Partial<User> | Record<string, any> | null | undefined): boolean {
   if (!docData || typeof docData !== "object") return false;
@@ -828,6 +723,7 @@ interface AppContextType {
   setLanguage: (lang: SupportedLanguage) => void;
   t: (key: keyof TranslationDictionary, defaultText?: string) => string;
   fcmSubscribed: boolean;
+  isRootAdmin: boolean;
   subscribeToFCM: () => Promise<boolean>;
   testFCMAlert: () => void;
   items: LostFoundItem[];
@@ -2458,11 +2354,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return true;
     } else {
+      setFcmSubscribed(false);
       addToast(
-        language === "pt"
-          ? "Permissão de notificações não concedida no navegador."
-          : "Notification permissions were not granted in the browser.",
-        "error"
+        result.reason ||
+          (language === "pt"
+            ? "Permissão de notificações não concedida no navegador."
+            : "Notification permissions were not granted in the browser."),
+        result.unavailable ? "warning" : "error"
       );
       return false;
     }
@@ -2470,19 +2368,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const testFCMAlert = () => {
     vibrateClick();
+    if (!isFCMConfigured() || !fcmSubscribed) {
+      addToast(
+        language === "pt"
+          ? "Notificações push em segundo plano (Web Push/FCM) não estão ativas neste dispositivo. Os alertas internos do sistema continuam operando normalmente."
+          : "Background Web Push/FCM notifications are not active on this device. In-app alerts continue to work normally.",
+        "warning"
+      );
+      return;
+    }
     displayWebPushNotification(
       language === "pt"
-        ? "IFPR Alerta FCM • Objeto Encontrado!"
-        : "IFPR FCM Alert • Item Found!",
+        ? "IFPR Alerta • Prévia de Notificação Local"
+        : "IFPR Alert • Local Notification Preview",
       language === "pt"
-        ? "Simulação FCM: Seu pertence perdido 'Chave / Garrafa' acabou de ser registrado no SEBAC / Bloco A!"
-        : "FCM Simulation: Your lost item 'Key / Bottle' was just turned in at SEBAC / Block A!"
+        ? "Teste local de exibição de notificação no navegador concluído."
+        : "Local browser notification display test completed."
     );
     addToast(
       language === "pt"
-        ? "Alerta de teste FCM disparado com sucesso no dispositivo!"
-        : "FCM test notification sent to your device!",
-      "success"
+        ? "Prévia local de notificação disparada neste dispositivo."
+        : "Local notification preview sent to this device.",
+      "info"
     );
   };
 
@@ -3427,9 +3334,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: userData.status || "active",
       active: userData.active ?? true,
       approvalStatus: userData.approvalStatus || "APROVADO",
-      avatarUrl:
-        userData.avatarUrl ||
-        `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(userData.name || cleanEmail || "IFPR")}`,
+      avatarUrl: getSafeAvatarUrl(userData.avatarUrl, userData.name || cleanEmail || "IFPR"),
     });
 
     try {
@@ -4741,13 +4646,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         current = mergeItemWithPrivateRecord(current, privReturnMap[it.id]);
       }
       if (hasStaffAccess && privHintMap[it.id]) {
+        const privMeta = privHintMap[it.id];
         current = {
           ...current,
-          ...(privHintMap[it.id].secretVerificationHint !== undefined
-            ? { secretVerificationHint: privHintMap[it.id].secretVerificationHint }
+          ...(privMeta.secretVerificationHint !== undefined
+            ? { secretVerificationHint: privMeta.secretVerificationHint }
             : {}),
-          ...(privHintMap[it.id].secretVerificationKey !== undefined
-            ? { secretVerificationKey: privHintMap[it.id].secretVerificationKey }
+          ...(privMeta.secretVerificationKey !== undefined
+            ? { secretVerificationKey: privMeta.secretVerificationKey }
+            : {}),
+          ...(privMeta.privateContactInfo !== undefined
+            ? { privateContactInfo: privMeta.privateContactInfo }
+            : {}),
+          ...(privMeta.privateContactPhone !== undefined
+            ? { privateContactPhone: privMeta.privateContactPhone }
+            : {}),
+          ...(typeof privMeta.registeredByFullName === "string" && privMeta.registeredByFullName.trim()
+            ? {
+                registeredByFullName: privMeta.registeredByFullName.trim(),
+                registeredByName: privMeta.registeredByFullName.trim(),
+              }
             : {}),
         };
       }
@@ -4776,8 +4694,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return merged;
   };
 
-  // Sync Items from Firestore with strict server-confirmation semantics (ACHADO-01, ACHADO-07, ACHADO-10)
+  // Sync Items: active SERVIDOR/ADMIN read directly from Firestore; visitors, ALUNO, and INTRUSO read exclusively via /api/items/public-catalog (VULN-01)
   useEffect(() => {
+    const catalogMode = getCatalogSubscriptionMode({ authLoading, firebaseUser, currentUser });
+    if (catalogMode === "WAIT") {
+      return;
+    }
+
     let isMounted = true;
     // ACHADO-10: Invalidate any stale in-flight boot hydration whenever auth/session dependencies change
     bootHydrationEpochRef.current += 1;
@@ -4828,12 +4751,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         inFlightDeletingItemIdsRef.current
       );
       const sanitizedList = filteredPublic.map((it) => sanitizePublicItemProjection(it));
+      const hasStaffAccess = !authLoading && canOperateFormalReturn(currentUser, firebaseUser, false);
+      const staffAwareList = hasStaffAccess
+        ? sanitizedList.map((cleanItem, idx) => {
+            const rawItem = filteredPublic[idx];
+            return {
+              ...cleanItem,
+              ...(typeof rawItem?.registeredByUserId === "string" && rawItem.registeredByUserId
+                ? { registeredByUserId: rawItem.registeredByUserId }
+                : {}),
+              ...(typeof rawItem?.lastEditedByUserId === "string" && rawItem.lastEditedByUserId
+                ? { lastEditedByUserId: rawItem.lastEditedByUserId }
+                : {}),
+            } as LostFoundItem;
+          })
+        : sanitizedList;
       const pendingExtras = options?.pendingOfflineItems || [];
       const combinedPublic =
+        pendingExtras.length > 0 ? [...pendingExtras, ...staffAwareList] : staffAwareList;
+      const combinedPublicForCache =
         pendingExtras.length > 0 ? [...pendingExtras, ...sanitizedList] : sanitizedList;
 
       rawPublicItemsRef.current = combinedPublic;
-      const hasStaffAccess = !authLoading && canOperateFormalReturn(currentUser, firebaseUser, false);
       const finalItems = mergeAllItemCollections(combinedPublic, hasStaffAccess);
       if (isMounted) {
         setItems(finalItems);
@@ -4846,15 +4785,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : sanitizePublicItemProjection(prev);
         });
       }
-      // Persist to IndexedDB ONLY when explicitly allowed (never wiping caches from a stale fromCache snapshot)
+      // Persist to IndexedDB ONLY when explicitly allowed (strictly zero-PII/zero-UID sanitized projection)
       if (options?.persistIndexedDb !== false) {
         if (options?.isAuthoritative) {
           saveAuthoritativeItemsPreservingOfflineQueued(
             sanitizedList,
             inFlightDeletingItemIdsRef.current
           ).catch((e) => console.warn("Aviso ao persistir itens no IndexedDB:", e));
-        } else if (combinedPublic.length > 0) {
-          saveItemsToIndexedDB(combinedPublic).catch((e) =>
+        } else if (combinedPublicForCache.length > 0) {
+          saveItemsToIndexedDB(combinedPublicForCache).catch((e) =>
             console.warn("Aviso ao persistir itens no IndexedDB:", e)
           );
         }
@@ -4865,7 +4804,102 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
-    // Real-time Firestore sync with strict server-confirmation tracking (ACHADO-01)
+    const loadPublicCatalogFromApi = async () => {
+      try {
+        const catalogResult = await fetchAllPaginatedPublicRecords<LostFoundItem>(
+          "/api/items/public-catalog",
+          "items"
+        );
+        if (catalogResult.ok && isMounted) {
+          hasAuthoritativeItemsSnapshotRef.current = true;
+          updateCatalogSyncState("authoritative");
+          if (catalogResult.records.length === 0) {
+            const pendingOfflineItems = await getLegitimatePendingOfflineItems(new Set());
+            if (!isMounted) return true;
+            rawPublicItemsRef.current = pendingOfflineItems;
+            setItems(pendingOfflineItems);
+            setSelectedItemForDetail((prev) =>
+              prev && pendingOfflineItems.some((it) => it.id === prev.id) ? prev : null
+            );
+            saveAuthoritativeItemsPreservingOfflineQueued(
+              [],
+              inFlightDeletingItemIdsRef.current
+            ).catch(() => {});
+            if (pendingOfflineItems.length === 0) {
+              clearOfflineRecentCache().catch(() => {});
+            }
+          } else {
+            const loadedIds = new Set(catalogResult.records.map((it) => it.id));
+            const pendingOfflineItems = await getLegitimatePendingOfflineItems(loadedIds);
+            if (!isMounted) return true;
+            applyPrivacyMerge(catalogResult.records, {
+              isAuthoritative: true,
+              persistIndexedDb: true,
+              pendingOfflineItems,
+            });
+          }
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    };
+
+    const loadIndexedDbOfflineFallback = async () => {
+      try {
+        if (isMounted && !hasAuthoritativeItemsSnapshotRef.current) {
+          updateCatalogSyncState("offline-fallback");
+        }
+        const [cached, tombstoneIds] = await Promise.all([
+          getItemsFromIndexedDB(),
+          getActiveDeletedTombstoneIds(),
+        ]);
+        if (isMounted && !hasAuthoritativeItemsSnapshotRef.current) {
+          const excludedIds = new Set<string>([
+            ...tombstoneIds,
+            ...inFlightDeletingItemIdsRef.current,
+          ]);
+          const validCached = filterExcludedCatalogItems(cached || [], excludedIds);
+          const cachedIds = new Set(validCached.map((it) => it.id));
+          const pendingOfflineItems = await getLegitimatePendingOfflineItems(cachedIds, excludedIds);
+          if (validCached.length > 0 || pendingOfflineItems.length > 0) {
+            applyPrivacyMerge(validCached, {
+              isAuthoritative: false,
+              persistIndexedDb: false,
+              pendingOfflineItems,
+            });
+          }
+        }
+      } catch (_) {}
+    };
+
+    // Visitors, ALUNO, and INTRUSO read exclusively through the sanitized server-side catalog endpoint (zero direct Firestore reads).
+    if (catalogMode === "PUBLIC_API") {
+      // Clear any previous staff-only private projections synchronously before loading public catalog
+      privateReturnRecordsRef.current = {};
+      privateItemHintsRef.current = {};
+      loadPublicCatalogFromApi().then((ok) => {
+        if (!ok) {
+          loadIndexedDbOfflineFallback();
+        }
+      });
+
+      const handleOnlineRefresh = () => {
+        if (isMounted) {
+          loadPublicCatalogFromApi();
+        }
+      };
+      if (typeof window !== "undefined") {
+        window.addEventListener("online", handleOnlineRefresh);
+      }
+      return () => {
+        isMounted = false;
+        if (typeof window !== "undefined") {
+          window.removeEventListener("online", handleOnlineRefresh);
+        }
+      };
+    }
+
+    // Real-time Firestore sync strictly for authorized active SERVIDOR/ADMIN (ACHADO-01)
     const unsubscribe = onSnapshot(
       collection(db, "items"),
       async (snapshot) => {
@@ -4952,70 +4986,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
       async (error) => {
         handleFirestoreError(error, OperationType.GET, "items");
-        // Fallback 1: Sanitized public catalog endpoint (authoritative server read)
-        try {
-          const catalogResult = await fetchAllPaginatedPublicRecords<LostFoundItem>(
-            "/api/items/public-catalog",
-            "items"
-          );
-          if (catalogResult.ok && isMounted) {
-            hasAuthoritativeItemsSnapshotRef.current = true;
-            updateCatalogSyncState("authoritative");
-            if (catalogResult.records.length === 0) {
-              const pendingOfflineItems = await getLegitimatePendingOfflineItems(new Set());
-              if (!isMounted) return;
-              rawPublicItemsRef.current = pendingOfflineItems;
-              setItems(pendingOfflineItems);
-              setSelectedItemForDetail((prev) =>
-                prev && pendingOfflineItems.some((it) => it.id === prev.id) ? prev : null
-              );
-              saveAuthoritativeItemsPreservingOfflineQueued(
-                [],
-                inFlightDeletingItemIdsRef.current
-              ).catch(() => {});
-              if (pendingOfflineItems.length === 0) {
-                clearOfflineRecentCache().catch(() => {});
-              }
-            } else {
-              const loadedIds = new Set(catalogResult.records.map((it) => it.id));
-              const pendingOfflineItems = await getLegitimatePendingOfflineItems(loadedIds);
-              if (!isMounted) return;
-              applyPrivacyMerge(catalogResult.records, {
-                isAuthoritative: true,
-                persistIndexedDb: true,
-                pendingOfflineItems,
-              });
-            }
-            return;
-          }
-        } catch (_) {}
-
-        // Fallback 2: Local IndexedDB cache ONLY when network/remote read fails (respecting tombstones)
-        try {
-          if (isMounted && !hasAuthoritativeItemsSnapshotRef.current) {
-            updateCatalogSyncState("offline-fallback");
-          }
-          const [cached, tombstoneIds] = await Promise.all([
-            getItemsFromIndexedDB(),
-            getActiveDeletedTombstoneIds(),
-          ]);
-          if (isMounted && !hasAuthoritativeItemsSnapshotRef.current) {
-            const excludedIds = new Set<string>([
-              ...tombstoneIds,
-              ...inFlightDeletingItemIdsRef.current,
-            ]);
-            const validCached = filterExcludedCatalogItems(cached || [], excludedIds);
-            const cachedIds = new Set(validCached.map((it) => it.id));
-            const pendingOfflineItems = await getLegitimatePendingOfflineItems(cachedIds, excludedIds);
-            if (validCached.length > 0 || pendingOfflineItems.length > 0) {
-              applyPrivacyMerge(validCached, {
-                isAuthoritative: false,
-                persistIndexedDb: false,
-                pendingOfflineItems,
-              });
-            }
-          }
-        } catch (_) {}
+        const loaded = await loadPublicCatalogFromApi();
+        if (!loaded) {
+          await loadIndexedDbOfflineFallback();
+        }
       }
     );
 
@@ -5026,6 +5000,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [
     authLoading,
     firebaseUser?.uid,
+    firebaseUser?.email,
     firebaseUser?.emailVerified,
     currentUser?.id,
     currentUser?.role,
@@ -6083,7 +6058,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       "Usuário Externo / Comunidade"
     );
     const resolvedPhone = userData.phone && userData.phone.trim() ? formatPhone(userData.phone.trim()) : "";
-    const resolvedAvatar = userData.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(trimmedName)}`;
+    const resolvedAvatar = getSafeAvatarUrl(userData.avatarUrl, trimmedName);
 
     // Store in pending registration ref to guarantee atomic consistency during onAuthStateChanged
     pendingRegistrationDataRef.current.set(cleanEmail, {
@@ -6912,8 +6887,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     console.log(
       formatForensicRuntimeLine({
         context: "addItem",
-        uid: firebaseUser?.uid ?? null,
-        email: firebaseUser?.email ?? null,
+        uid: firebaseUser?.uid ? `uid:${firebaseUser.uid.slice(0, 6)}***` : null,
+        email: null,
         tokenEmailVerified: tokenResult?.claims?.email_verified ?? null,
         tokenRole: tokenResult?.claims?.role ?? null,
         userDocExists,
@@ -6941,6 +6916,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authUid: newItem.registeredByUserId,
       secretVerificationHint: newItem.secretVerificationHint,
       secretVerificationKey: newItem.secretVerificationKey,
+      privateContactInfo: newItem.privateContactInfo,
+      privateContactPhone: newItem.privateContactPhone,
+      registeredByFullName: effectiveUserName,
     });
     const targetCollections: string[] = sanitizedItemPrivate
       ? ["items", "item_history", "item_private"]
@@ -6959,13 +6937,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const originalCode = e?.code || (e?.name === "FirebaseError" ? "firestore/unknown" : undefined);
       const originalName = e?.name || "UnknownError";
       const originalMessage = e?.message || String(e);
-      const originalStack = e?.stack;
 
       console.error("[ADD_ITEM_FIRESTORE_ORIGINAL_ERROR]", {
         code: originalCode,
         name: originalName,
         message: originalMessage,
-        stack: originalStack,
         itemId: newItem.id,
         taskId,
         databaseId: TARGET_FIRESTORE_DATABASE_ID,
@@ -6975,10 +6951,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         operation: "writeBatch.commit()",
         payloadSizeBytes,
         online: typeof navigator !== "undefined" ? navigator.onLine : undefined,
-        authUid: auth.currentUser?.uid || null,
-        authEmail: auth.currentUser?.email || null,
+        authenticated: Boolean(auth.currentUser),
         authEmailVerified: auth.currentUser?.emailVerified ?? null,
-        registeredByUserId: newItem.registeredByUserId,
         registeredByRole: newItem.registeredByRole,
       });
 
@@ -7060,11 +7034,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn("[Cadastro Post-Commit] Aviso ao limpar pendência local pós-commit:", queueCleanupErr);
     }
 
+    const hasStaffAccessAfterAdd = canOperateFormalReturn(currentUser, auth.currentUser, false);
     const cleanConfirmedPublic = sanitizePublicItemProjection(confirmedItem);
+    const confirmedForMemory = hasStaffAccessAfterAdd
+      ? ({ ...cleanConfirmedPublic, registeredByUserId: confirmedItem.registeredByUserId } as LostFoundItem)
+      : cleanConfirmedPublic;
     const mergedAddSnapshot = mergeConfirmedItemIntoCatalogSnapshot({
       prevRawPublicItems: rawPublicItemsRef.current,
       prevHistoryMap: itemHistoryEntriesRef.current,
-      confirmedPublicItem: cleanConfirmedPublic,
+      confirmedPublicItem: confirmedForMemory,
       initialHistoryEntry: {
         ...(sanitizedInitialHistory as unknown as ItemHistoryLog),
         id: initialHistoryId,
@@ -7072,7 +7050,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     rawPublicItemsRef.current = mergedAddSnapshot.nextRawPublicItems;
     itemHistoryEntriesRef.current = mergedAddSnapshot.nextHistoryMap;
-    const hasStaffAccessAfterAdd = canOperateFormalReturn(currentUser, auth.currentUser, false);
     setItems(mergeAllItemCollections(mergedAddSnapshot.nextRawPublicItems, hasStaffAccessAfterAdd));
 
     updateUploadTask(taskId, {
@@ -7363,28 +7340,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (updatedFields.category !== undefined) {
       safeUpdates.category = normalizeCategory(updatedFields.category);
     }
-    const {
-      secretVerificationHint: nextSecretHint,
-      secretVerificationKey: nextSecretKey,
-      ...publicSafeUpdates
-    } = safeUpdates;
-    delete (publicSafeUpdates as any).id;
-    delete (publicSafeUpdates as any).registeredByUserId;
-    delete (publicSafeUpdates as any).registeredByRole;
-    delete (publicSafeUpdates as any).createdAt;
-    delete (publicSafeUpdates as any).history;
-    delete (publicSafeUpdates as any).historyLogs;
-    if (!isStaffOrAdmin) {
-      delete (publicSafeUpdates as any).status;
-    }
 
-    const mergedData = sanitizeFirestoreData({
-      ...publicSafeUpdates,
-      lastEditedByUserId: effectiveUserId,
-      lastEditedByName: effectiveUserName,
-      lastEditedByRole: effectiveUserRole,
-      lastEditedAt: new Date().toISOString(),
+    const nowIso = new Date().toISOString();
+    const updatePlan = buildUpdateItemWritePlan({
+      itemId: id,
+      existingRegisteredByUserId: existing.registeredByUserId,
+      effectiveUserId,
+      effectiveUserRole,
+      isStaffOrAdmin,
+      updatedFields: safeUpdates,
+      nowIso,
     });
+    const mergedData = sanitizeFirestoreData(updatePlan.publicItemUpdate);
 
     try {
       const editBatch = writeBatch(db);
@@ -7393,25 +7360,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         doc(db, "item_history", newHistLog.id),
         sanitizeFirestoreData({ ...newHistLog, objectId: id, itemId: id })
       );
-      if (nextSecretHint !== undefined || nextSecretKey !== undefined) {
+      if (updatePlan.privateItemUpdate) {
         editBatch.set(
           doc(db, "item_private", id),
-          sanitizeFirestoreData({
-            itemId: id,
-            registeredByUserId: existing.registeredByUserId,
-            ...(nextSecretHint !== undefined ? { secretVerificationHint: nextSecretHint } : {}),
-            ...(nextSecretKey !== undefined ? { secretVerificationKey: nextSecretKey } : {}),
-            updatedAt: new Date().toISOString(),
-          }),
+          sanitizeFirestoreData(updatePlan.privateItemUpdate),
           { merge: true }
         );
       }
       await editBatch.commit();
 
-      // Update local state immediately
+      if (updatePlan.droppedPrivateFieldsForNonStaff) {
+        addToast(
+          "Contatos pessoais e chaves privadas são restritos à equipe do IFPR e não foram gravados no catálogo público.",
+          "warning"
+        );
+      }
+
+      // Update local state immediately with institutional attribution for public fields
       const updatedLocalItem: LostFoundItem = {
         ...existing,
-        ...safeUpdates,
+        ...updatePlan.publicItemUpdate,
+        ...(isStaffOrAdmin && updatePlan.privateItemUpdate
+          ? {
+              ...(updatePlan.privateItemUpdate.secretVerificationHint !== undefined
+                ? { secretVerificationHint: updatePlan.privateItemUpdate.secretVerificationHint }
+                : {}),
+              ...(updatePlan.privateItemUpdate.secretVerificationKey !== undefined
+                ? { secretVerificationKey: updatePlan.privateItemUpdate.secretVerificationKey }
+                : {}),
+              ...(updatePlan.privateItemUpdate.privateContactInfo !== undefined
+                ? { privateContactInfo: updatePlan.privateItemUpdate.privateContactInfo }
+                : {}),
+              ...(updatePlan.privateItemUpdate.privateContactPhone !== undefined
+                ? { privateContactPhone: updatePlan.privateItemUpdate.privateContactPhone }
+                : {}),
+            }
+          : {}),
         history: [...existingHistory, newHistLog],
         historyLogs: [...existingHistory, newHistLog],
         lastEditedAt: mergedData.lastEditedAt,
@@ -7732,12 +7716,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       details: `Objeto destinado (${destType}). Motivo/Detalhes: ${destReason}`,
     };
 
+    const institutionalResponsible = sanitizePublicDestinationResponsible(currentUser.role);
     const updatePayload = sanitizeFirestoreData({
       status: "ENCERRADO" as ItemStatus,
       destinationType: destType,
       destinationReason: destReason,
       destinationDate: now.toISOString(),
-      destinationResponsible: currentUser.name,
+      destinationResponsible: institutionalResponsible,
     });
 
     try {
@@ -7754,7 +7739,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         destinationType: destType,
         destinationReason: destReason,
         destinationDate: now.toISOString(),
-        destinationResponsible: currentUser.name,
+        destinationResponsible: institutionalResponsible,
         history: [...existingHistory, newHistLog],
         historyLogs: [...existingHistory, newHistLog],
       };
@@ -8348,6 +8333,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setLanguage,
         t,
         fcmSubscribed,
+        isRootAdmin: isVerifiedRootAdminAuthUser(firebaseUser),
         subscribeToFCM,
         testFCMAlert,
         items,

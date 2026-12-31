@@ -277,8 +277,9 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
             <div className="pt-2 flex flex-col sm:flex-row gap-3">
               <button
+                type="button"
                 onClick={this.handleReset}
-                className="w-full py-3 px-4 rounded-2xl bg-[#00843D] hover:bg-[#006b31] text-white font-extrabold text-xs transition-all flex items-center justify-center space-x-2 shadow-lg shadow-green-950/40"
+                className="w-full py-3 px-4 rounded-2xl bg-[#00843D] hover:bg-[#006b31] text-white font-extrabold text-xs transition-all flex items-center justify-center space-x-2 shadow-lg shadow-green-950/40 cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4 animate-spin-hover" />
                 <span>{l("Recarregar Sistema e Sincronizar", "Reload System & Sync")}</span>

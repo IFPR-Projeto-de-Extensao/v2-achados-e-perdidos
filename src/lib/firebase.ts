@@ -191,20 +191,24 @@ export interface FirestoreErrorInfo {
   operationType: OperationType;
   path: string | null;
   authInfo: {
-    userId?: string | null;
-    email?: string | null;
+    authenticated: boolean;
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
+    providerIds: string[];
   };
+}
+
+function sanitizeClientFirestoreLogText(input: string): string {
+  return String(input || '')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[redacted-email]')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted-jwt]');
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const rawMsg = error instanceof Error ? error.message : String(error);
+  const safeMsg = sanitizeClientFirestoreLogText(rawMsg);
+  const safePath = path ? sanitizeClientFirestoreLogText(path) : null;
 
   // Filter out transient browser lifecycle / offline / closing signals to prevent unhandled UI disruption
   if (
@@ -214,25 +218,23 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     rawMsg.includes("the client is offline") ||
     rawMsg.includes("AbortError")
   ) {
-    console.debug(`[Firestore Lifecycle Notice] ${operationType} on ${path}: ${rawMsg}`);
+    console.debug(`[Firestore Lifecycle Notice] ${operationType} on ${safePath}: ${safeMsg}`);
     return;
   }
 
   const errInfo: FirestoreErrorInfo = {
-    error: rawMsg,
+    error: safeMsg,
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo: auth.currentUser?.providerData?.map(provider => ({
-        providerId: provider.providerId,
-        email: provider.email,
-      })) || []
+      authenticated: Boolean(auth.currentUser),
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      providerIds:
+        auth.currentUser?.providerData
+          ?.map((provider) => provider.providerId)
+          .filter((id): id is string => Boolean(id)) || [],
     },
     operationType,
-    path
+    path: safePath,
   };
   console.warn('Firestore Notice: ', JSON.stringify(errInfo));
 }

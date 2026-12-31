@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   getSafeAvatarUrl,
+  generateLocalInitialsAvatar,
   isGenericAvatar,
   handleAvatarError,
   LOCAL_AVATAR_FALLBACK,
@@ -18,27 +19,38 @@ describe("Hardening do Sistema de Avatares e Prevenção de Loops de Erro", () =
       expect(getSafeAvatarUrl(url, "Aluno Teste")).toBe(url);
     });
 
-    it("deve lidar com null, undefined e string vazia aplicando fallback determinístico do DiceBear", () => {
-      expect(getSafeAvatarUrl(null, "Paulo Cauan")).toContain("api.dicebear.com");
-      expect(getSafeAvatarUrl(null, "Paulo Cauan")).toContain("Paulo%20Cauan");
+    it("deve lidar com null, undefined, string vazia e URLs legadas do DiceBear aplicando SVG local determinístico sem chamadas externas", () => {
+      const pauloAvatar = getSafeAvatarUrl(null, "Paulo Cauan");
+      expect(pauloAvatar.startsWith("data:image/svg+xml;utf8,")).toBe(true);
+      expect(pauloAvatar).not.toContain("dicebear.com");
+      expect(decodeURIComponent(pauloAvatar)).toContain(">PC<");
 
-      expect(getSafeAvatarUrl(undefined, "Kalil")).toContain("api.dicebear.com");
-      expect(getSafeAvatarUrl(undefined, "Kalil")).toContain("Kalil");
+      const kalilAvatar = getSafeAvatarUrl(undefined, "Kalil");
+      expect(kalilAvatar.startsWith("data:image/svg+xml;utf8,")).toBe(true);
+      expect(decodeURIComponent(kalilAvatar)).toContain(">KA<");
 
-      expect(getSafeAvatarUrl("", "Servidor")).toContain("api.dicebear.com");
-      expect(getSafeAvatarUrl("   ", "User")).toContain("api.dicebear.com");
+      expect(getSafeAvatarUrl("", "Servidor").startsWith("data:image/svg+xml;utf8,")).toBe(true);
+      expect(getSafeAvatarUrl("   ", "User").startsWith("data:image/svg+xml;utf8,")).toBe(true);
+
+      // URLs legadas do DiceBear também são interceptadas localmente
+      const legacyIntercepted = getSafeAvatarUrl(
+        "https://api.dicebear.com/7.x/avataaars/svg?seed=Paulo%20Cauan",
+        "Paulo Cauan"
+      );
+      expect(legacyIntercepted).not.toContain("dicebear.com");
+      expect(legacyIntercepted).toBe(pauloAvatar);
     });
 
-    it("deve tratar strings literais 'undefined' e 'null' aplicando fallback determinístico do DiceBear", () => {
-      expect(getSafeAvatarUrl("undefined", "Paulo")).toContain("api.dicebear.com");
-      expect(getSafeAvatarUrl("null", "Paulo")).toContain("api.dicebear.com");
-      expect(getSafeAvatarUrl("  null  ", "Paulo")).toContain("api.dicebear.com");
+    it("deve tratar strings literais 'undefined' e 'null' aplicando SVG local determinístico", () => {
+      expect(getSafeAvatarUrl("undefined", "Paulo").startsWith("data:image/svg+xml;utf8,")).toBe(true);
+      expect(getSafeAvatarUrl("null", "Paulo").startsWith("data:image/svg+xml;utf8,")).toBe(true);
+      expect(getSafeAvatarUrl("  null  ", "Paulo").startsWith("data:image/svg+xml;utf8,")).toBe(true);
     });
 
-    it("deve usar 'User' como fallback de nome quando nome for nulo, indefinido ou vazio", () => {
-      expect(getSafeAvatarUrl(null, null)).toContain("seed=User");
-      expect(getSafeAvatarUrl(null, "")).toContain("seed=User");
-      expect(getSafeAvatarUrl(null, undefined)).toContain("seed=User");
+    it("deve usar inicial 'U' como fallback quando nome for nulo, indefinido ou vazio", () => {
+      expect(decodeURIComponent(getSafeAvatarUrl(null, null))).toContain(">U<");
+      expect(decodeURIComponent(getSafeAvatarUrl(null, ""))).toContain(">U<");
+      expect(decodeURIComponent(getSafeAvatarUrl(null, undefined))).toContain(">U<");
     });
   });
 
@@ -54,6 +66,7 @@ describe("Hardening do Sistema de Avatares e Prevenção de Loops de Erro", () =
 
     it("deve identificar URLs do DiceBear, asset local e SVG inline como genéricos", () => {
       expect(isGenericAvatar("https://api.dicebear.com/7.x/avataaars/svg?seed=Teste")).toBe(true);
+      expect(isGenericAvatar(generateLocalInitialsAvatar("Teste"))).toBe(true);
       expect(isGenericAvatar("/avatar-placeholder.svg")).toBe(true);
       expect(isGenericAvatar(INLINE_AVATAR_SVG_DATA_URI)).toBe(true);
     });
@@ -76,18 +89,20 @@ describe("Hardening do Sistema de Avatares e Prevenção de Loops de Erro", () =
       return img;
     }
 
-    it("Degradação Nível 1: falha na foto primária aplica fallback do DiceBear e desliga onerror", () => {
+    it("Degradação Nível 1: falha na foto primária aplica SVG local com iniciais (zero chamadas externas) e desliga onerror", () => {
       const img = createMockImg("https://lh3.googleusercontent.com/blocked-avatar.jpg");
       handleAvatarError({ currentTarget: img }, "Paulo Cauan");
 
-      expect(img.dataset.fallbackApplied).toBe("dicebear");
+      expect(img.dataset.fallbackApplied).toBe("initials");
       expect(img.onerror).toBeNull();
-      expect(img.src).toContain("https://api.dicebear.com/7.x/avataaars/svg?seed=Paulo%20Cauan");
+      expect(img.src.startsWith("data:image/svg+xml;utf8,")).toBe(true);
+      expect(img.src).not.toContain("dicebear.com");
+      expect(decodeURIComponent(img.src)).toContain(">PC<");
     });
 
-    it("Degradação Nível 2 (Offline): falha no DiceBear aplica asset local sem rede /avatar-placeholder.svg", () => {
-      const img = createMockImg("https://api.dicebear.com/7.x/avataaars/svg?seed=Paulo%20Cauan");
-      img.dataset.fallbackApplied = "dicebear";
+    it("Degradação Nível 2 (Offline): falha no SVG com iniciais aplica asset local sem rede /avatar-placeholder.svg", () => {
+      const img = createMockImg(generateLocalInitialsAvatar("Paulo Cauan"));
+      img.dataset.fallbackApplied = "initials";
 
       handleAvatarError({ currentTarget: img }, "Paulo Cauan");
 
@@ -119,14 +134,14 @@ describe("Hardening do Sistema de Avatares e Prevenção de Loops de Erro", () =
       }
     });
 
-    it("Transição direta: se a imagem primária já era DiceBear e falhou, salta direto para local sem repetir DiceBear", () => {
+    it("Transição direta: se a imagem primária era uma URL legada do DiceBear que falhou, substitui por SVG local sem repetir DiceBear", () => {
       const img = createMockImg("https://api.dicebear.com/7.x/avataaars/svg?seed=User");
-      // dataset ainda não preenchido, mas src já é DiceBear
       handleAvatarError({ currentTarget: img }, "User");
 
-      expect(img.dataset.fallbackApplied).toBe("local");
+      expect(img.dataset.fallbackApplied).toBe("initials");
       expect(img.onerror).toBeNull();
-      expect(img.src).toBe(LOCAL_AVATAR_FALLBACK);
+      expect(img.src.startsWith("data:image/svg+xml;utf8,")).toBe(true);
+      expect(img.src).not.toContain("dicebear.com");
     });
 
     it("Lida com URLs expiradas, bloqueadas, nulas ou strings malformadas sem lançar exceções", () => {

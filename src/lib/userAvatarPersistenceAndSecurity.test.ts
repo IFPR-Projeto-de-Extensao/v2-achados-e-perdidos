@@ -126,15 +126,16 @@ describe("LOCALIZA+ v1.10.4 — Validação Obrigatória do Avatar do Usuário (
     expect(resolved).not.toBe(googlePhoto);
   });
 
-  it("3. Login sem foto fornecida pelo provedor: deve usar fallback determinístico", () => {
+  it("3. Login sem foto fornecida pelo provedor: deve usar fallback determinístico local em SVG", () => {
     const resolved = resolveAvatarForUser({
       storedAvatar: "",
       providerPhoto: null,
       fallbackName: "Ana Clara",
     });
 
-    expect(resolved).toContain("api.dicebear.com");
-    expect(resolved).toContain("Ana%20Clara");
+    expect(resolved.startsWith("data:image/svg+xml;utf8,")).toBe(true);
+    expect(resolved).not.toContain("dicebear.com");
+    expect(decodeURIComponent(resolved)).toContain(">AC<");
   });
 
   it("4. Sessão restaurada após recarregar a página: preserva o avatar sem perda ou undefined", () => {
@@ -153,19 +154,20 @@ describe("LOCALIZA+ v1.10.4 — Validação Obrigatória do Avatar do Usuário (
     expect(safeAvatar).toBe(persistedAvatar);
   });
 
-  it("5. Falha de carregamento da imagem e acionamento dos 3 níveis de fallback resiliente", () => {
+  it("5. Falha de carregamento da imagem e acionamento dos 3 níveis de fallback resiliente local", () => {
     const img = {
       src: "https://lh3.googleusercontent.com/403-forbidden-url.jpg",
       dataset: {} as Record<string, string>,
       onerror: vi.fn(),
     } as unknown as HTMLImageElement;
 
-    // Nível 1: Dispara erro na foto primária -> Aplica DiceBear
+    // Nível 1: Dispara erro na foto primária -> Aplica SVG local com iniciais
     handleAvatarError({ currentTarget: img }, "Paulo");
-    expect(img.dataset.fallbackApplied).toBe("dicebear");
-    expect(img.src).toContain("api.dicebear.com");
+    expect(img.dataset.fallbackApplied).toBe("initials");
+    expect(img.src.startsWith("data:image/svg+xml;utf8,")).toBe(true);
+    expect(img.src).not.toContain("dicebear.com");
 
-    // Nível 2: Dispara erro no DiceBear -> Aplica asset local /avatar-placeholder.svg
+    // Nível 2: Dispara erro no SVG com iniciais -> Aplica asset local /avatar-placeholder.svg
     handleAvatarError({ currentTarget: img }, "Paulo");
     expect(img.dataset.fallbackApplied).toBe("local");
     expect(img.src).toBe(LOCAL_AVATAR_FALLBACK);
@@ -213,14 +215,15 @@ describe("LOCALIZA+ v1.10.4 — Validação Obrigatória do Avatar do Usuário (
     expect(isPrivileged).toBe(true);
   });
 
-  it("8. Exibição de avatar em todas as telas: getSafeAvatarUrl garante sempre string válida e segura", () => {
+  it("8. Exibição de avatar em todas as telas: getSafeAvatarUrl garante sempre string válida e segura sem DiceBear", () => {
     const testCases = [
       { input: "https://example.com/foto.jpg", expected: "https://example.com/foto.jpg" },
-      { input: "", expectedDicebear: true },
-      { input: null, expectedDicebear: true },
-      { input: undefined, expectedDicebear: true },
-      { input: "undefined", expectedDicebear: true },
-      { input: "null", expectedDicebear: true },
+      { input: "", expectedLocalSvg: true },
+      { input: null, expectedLocalSvg: true },
+      { input: undefined, expectedLocalSvg: true },
+      { input: "undefined", expectedLocalSvg: true },
+      { input: "null", expectedLocalSvg: true },
+      { input: "https://api.dicebear.com/7.x/avataaars/svg?seed=Legacy", expectedLocalSvg: true },
     ];
 
     testCases.forEach((tc) => {
@@ -228,8 +231,9 @@ describe("LOCALIZA+ v1.10.4 — Validação Obrigatória do Avatar do Usuário (
       if (tc.expected) {
         expect(result).toBe(tc.expected);
       }
-      if (tc.expectedDicebear) {
-        expect(result).toContain("api.dicebear.com");
+      if (tc.expectedLocalSvg) {
+        expect(result.startsWith("data:image/svg+xml;utf8,")).toBe(true);
+        expect(result).not.toContain("dicebear.com");
       }
     });
   });
@@ -248,7 +252,8 @@ describe("LOCALIZA+ v1.10.4 — Validação Obrigatória do Avatar do Usuário (
       fallbackName: legacyDocWithoutAvatar.name,
     });
 
-    expect(resolved).toContain("api.dicebear.com");
-    expect(resolved).toContain("Mariana%20Souza");
+    expect(resolved.startsWith("data:image/svg+xml;utf8,")).toBe(true);
+    expect(resolved).not.toContain("dicebear.com");
+    expect(decodeURIComponent(resolved)).toContain(">MS<");
   });
 });

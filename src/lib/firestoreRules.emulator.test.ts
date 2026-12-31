@@ -9,68 +9,28 @@ import { collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, deleteF
 import fs from "fs";
 import path from "path";
 import { buildItemRegistrationWritePlan } from "./itemRegistrationPipeline";
-import { buildUserStatusTransitionData } from "../context/AppContext";
+import { buildUserStatusTransitionData } from "./accountStatusUtils";
+import {
+  assertIsolatedTestProjectId,
+  parseAndValidateEmulatorHost,
+  verifyCloudFirestoreEmulatorHandshake,
+} from "./firestoreEmulatorTestHelper";
 
 let testEnv: RulesTestEnvironment | null = null;
 
+const EMULATOR_PROJECT_ID = "localiza-plus-emulator-test";
 const isEmulatorAvailable = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 
 async function verifyFirestoreEmulatorSignature(host: string, port: number): Promise<void> {
-  if (host !== "127.0.0.1" && host !== "localhost") {
-    throw new Error(
-      `[FirestoreRules] Violação de isolamento: FIRESTORE_EMULATOR_HOST aponta para host não-local ('${host}:${port}').`
-    );
-  }
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 3000);
-  try {
-    const hubHost = process.env.FIREBASE_EMULATOR_HUB;
-    if (hubHost) {
-      const hubRes = await fetch(`http://${hubHost}/emulators`, { signal: controller.signal });
-      if (hubRes.ok && (hubRes.headers.get("content-type") || "").includes("application/json")) {
-        const emulators = (await hubRes.json()) as Record<string, { host?: string; port?: number }>;
-        if (emulators?.firestore?.port === port) {
-          return;
-        }
-      }
-    }
-
-    const rootUrl = `http://${host}:${port}/`;
-    const rootRes = await fetch(rootUrl, { signal: controller.signal });
-    const rootContentType = rootRes.headers.get("content-type") || "";
-    const bodyText = await rootRes.text();
-
-    if (rootContentType.includes("text/html") || bodyText.trimStart().startsWith("<")) {
-      throw new Error(
-        `[FirestoreRules] Endpoint ${rootUrl} respondeu HTML (${rootContentType || rootRes.status}), indicando servidor web e não Cloud Firestore Emulator.`
-      );
-    }
-
-    const hasKnownSignature =
-      bodyText.includes("Cloud Firestore emulator") ||
-      rootRes.headers.has("firebase-emulator-version") ||
-      rootRes.headers.has("x-emulator-version");
-
-    if (hasKnownSignature) {
-      return;
-    }
-
-    // Cloud Firestore Emulator atual responde "Ok" em GET / e JSON em /v1/projects/.../documents
-    const restProbe = await fetch(
-      `http://${host}:${port}/v1/projects/localiza-plus-emulator-test/databases/(default)/documents`,
-      { signal: controller.signal }
-    );
-    const restContentType = restProbe.headers.get("content-type") || "";
-    if (rootRes.ok && bodyText.trim() === "Ok" && restContentType.includes("application/json")) {
-      return;
-    }
-
-    throw new Error(
-      `[FirestoreRules] Endpoint ${rootUrl} respondeu HTTP ${rootRes.status} sem assinatura válida do Cloud Firestore Emulator. Resposta: "${bodyText.slice(0, 120)}"`
-    );
-  } finally {
-    clearTimeout(timeoutId);
+  const handshake = await verifyCloudFirestoreEmulatorHandshake({
+    host,
+    port,
+    projectId: EMULATOR_PROJECT_ID,
+    hubHost: process.env.FIREBASE_EMULATOR_HUB,
+    timeoutMs: 3000,
+  });
+  if (!handshake.isReady) {
+    throw new Error(`[FirestoreRules] ${handshake.reason}`);
   }
 }
 
@@ -80,14 +40,13 @@ describe.skipIf(!isEmulatorAvailable)("Firestore Rules Emulator Suite — Real S
     const rulesPath = path.resolve(process.cwd(), configuredRulesPath);
     const rules = fs.readFileSync(rulesPath, "utf-8");
 
-    const hostAndPort = process.env.FIRESTORE_EMULATOR_HOST?.split(":") || ["127.0.0.1", "8080"];
-    const host = hostAndPort[0] || "127.0.0.1";
-    const port = Number(hostAndPort[1]) || 8080;
+    assertIsolatedTestProjectId(EMULATOR_PROJECT_ID);
+    const { host, port } = parseAndValidateEmulatorHost(process.env.FIRESTORE_EMULATOR_HOST);
 
     await verifyFirestoreEmulatorSignature(host, port);
 
     testEnv = await initializeTestEnvironment({
-      projectId: "localiza-plus-emulator-test",
+      projectId: EMULATOR_PROJECT_ID,
       firestore: {
         rules: rules,
         host,

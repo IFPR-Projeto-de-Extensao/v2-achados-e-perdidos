@@ -488,6 +488,14 @@ const MainContent: React.FC = () => {
         </ModalShell>
       )}
 
+      {/* Accessible Skip Link (WCAG 2.4.1) */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-[#16845B] focus:text-white focus:text-xs focus:font-bold focus:shadow-lg focus:outline-2 focus:outline-offset-2 focus:outline-white"
+      >
+        {t("skipToMainContent" as any, "Pular para o conteúdo principal")}
+      </a>
+
       {/* Top Navbar */}
       <Navbar />
 
@@ -495,7 +503,7 @@ const MainContent: React.FC = () => {
       <AccountStatusBanner user={currentUser} />
 
       {/* Main View Container (Mobile-First PWA layout) */}
-      <main className="flex-1 min-w-0 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-24 lg:pb-12">
+      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-24 lg:pb-12 outline-none">
         <Breadcrumbs />
 
         <div key={pathname} className="w-full">

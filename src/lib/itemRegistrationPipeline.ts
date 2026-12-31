@@ -378,16 +378,29 @@ export function buildSanitizedInitialHistoryEntry(params: {
 }
 
 /**
- * Constrói o documento opcional para /item_private/{itemId} quando houver metadados secretos.
+ * Constrói o documento opcional para /item_private/{itemId} quando houver metadados secretos
+ * ou dados de contato pessoal (que nunca devem ser gravados no catálogo público /items).
  */
 export function buildSanitizedItemPrivatePayload(params: {
   itemId: string;
   authUid: string;
   secretVerificationHint?: unknown;
   secretVerificationKey?: unknown;
+  privateContactInfo?: unknown;
+  privateContactPhone?: unknown;
+  registeredByFullName?: unknown;
   updatedAt?: string;
 }): Record<string, any> | null {
-  const { itemId, authUid, secretVerificationHint, secretVerificationKey, updatedAt } = params;
+  const {
+    itemId,
+    authUid,
+    secretVerificationHint,
+    secretVerificationKey,
+    privateContactInfo,
+    privateContactPhone,
+    registeredByFullName,
+    updatedAt,
+  } = params;
   const normalizedHint =
     typeof secretVerificationHint === "string"
       ? secretVerificationHint.trim() || undefined
@@ -400,8 +413,19 @@ export function buildSanitizedItemPrivatePayload(params: {
       : secretVerificationKey === null
         ? undefined
         : secretVerificationKey;
+  const normalizedPrivateContact =
+    typeof privateContactInfo === "string" ? privateContactInfo.trim().slice(0, 180) || undefined : undefined;
+  const normalizedPrivatePhone =
+    typeof privateContactPhone === "string" ? privateContactPhone.trim().slice(0, 32) || undefined : undefined;
+  const normalizedFullName =
+    typeof registeredByFullName === "string" ? registeredByFullName.trim().slice(0, 120) || undefined : undefined;
 
-  if (normalizedHint === undefined && normalizedKey === undefined) {
+  if (
+    normalizedHint === undefined &&
+    normalizedKey === undefined &&
+    normalizedPrivateContact === undefined &&
+    normalizedPrivatePhone === undefined
+  ) {
     return null;
   }
   return sanitizeFirestoreData({
@@ -409,6 +433,9 @@ export function buildSanitizedItemPrivatePayload(params: {
     registeredByUserId: authUid,
     ...(normalizedHint !== undefined ? { secretVerificationHint: normalizedHint } : {}),
     ...(normalizedKey !== undefined ? { secretVerificationKey: normalizedKey } : {}),
+    ...(normalizedPrivateContact !== undefined ? { privateContactInfo: normalizedPrivateContact } : {}),
+    ...(normalizedPrivatePhone !== undefined ? { privateContactPhone: normalizedPrivatePhone } : {}),
+    ...(normalizedFullName !== undefined ? { registeredByFullName: normalizedFullName } : {}),
     updatedAt: updatedAt || new Date().toISOString(),
   });
 }
@@ -473,6 +500,9 @@ export function buildItemRegistrationWritePlan(params: {
     authUid,
     secretVerificationHint: (item as any).secretVerificationHint,
     secretVerificationKey: (item as any).secretVerificationKey,
+    privateContactInfo: (item as any).privateContactInfo,
+    privateContactPhone: (item as any).privateContactPhone,
+    registeredByFullName: actorName || (item as any).registeredByFullName || undefined,
   });
 
   const targetCollections: Array<"items" | "item_history" | "item_private"> = privatePayload

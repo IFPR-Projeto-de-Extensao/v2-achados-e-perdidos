@@ -13,7 +13,16 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js api/index.js api/index.js.map",
     "lint": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:emulator": "vitest run src/**/*.emulator.test.ts src/__tests__/claimsRulesHomologation.test.ts",
+    "test:emulator:check": "node scripts/homologation/run-firestore-emulator-homologation.mjs --check",
+    "test:emulator:isolated": "node scripts/homologation/run-firestore-emulator-homologation.mjs",
+    "test:audit": "node --test scripts/audit/audit-users-readonly.test.mjs scripts/audit/validate-audit-summary.test.mjs scripts/audit/candidates/etapa28/etapa28-security.test.mjs scripts/audit/candidates/etapa29/etapa29-audit.test.mjs scripts/audit/candidates/etapa30/etapa30-consolidated.test.mjs",
+    "test:audit:users": "node --test scripts/audit/audit-users-readonly.test.mjs",
+    "test:audit:summary": "node --test scripts/audit/validate-audit-summary.test.mjs",
+    "test:audit:e28": "node --test scripts/audit/candidates/etapa28/etapa28-security.test.mjs",
+    "test:audit:e29": "node --test scripts/audit/candidates/etapa29/etapa29-audit.test.mjs",
+    "test:audit:e30": "node --test scripts/audit/candidates/etapa30/etapa30-consolidated.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -171,15 +171,21 @@ describe("Firestore Security Rules - Audit & Privilege Escalation Hardening", ()
   });
 
   describe("Etapa 15 Privacy Hardening — Public Catalog Sanitization & /item_return_records RBAC", () => {
-    it("should block public or student get/list on /items, /found_items, and /lost_items if any return/signature/PII fields exist on the document", () => {
+    it("should restrict direct get and list on /items, /found_items, /lost_items, and /item_history exclusively to active SERVIDOR/ADMIN (Etapa 1.2 VULN-01/VULN-05)", () => {
       for (const col of ["items", "found_items", "lost_items"]) {
         const readBlock = rulesContent.match(
-          new RegExp(`match \\/${col}\\/\\{itemId\\}[\\s\\S]*?allow get, list: if[\\s\\S]*?;`)
+          new RegExp(`match \\/${col}\\/\\{itemId\\}[\\s\\S]*?allow get: if[\\s\\S]*?;[\\s\\S]*?allow list: if[\\s\\S]*?;`)
         );
         expect(readBlock).not.toBeNull();
-        expect(readBlock![0]).toContain("hasNoReturnOrSignatureFields(resource.data)");
-        expect(readBlock![0]).toContain("(isSignedIn() && isAccountActive() && (isAdmin() || isServidor()))");
+        expect(readBlock![0]).toContain("allow get: if isStaffOrAdminActive();");
+        expect(readBlock![0]).toContain("allow list: if isStaffOrAdminActive();");
       }
+      const historyBlock = rulesContent.match(
+        /match \/item_history\/\{entryId\}[\s\S]*?allow get: if[\s\S]*?;[\s\S]*?allow list: if[\s\S]*?;/
+      );
+      expect(historyBlock).not.toBeNull();
+      expect(historyBlock![0]).toContain("allow get: if isStaffOrAdminActive();");
+      expect(historyBlock![0]).toContain("allow list: if isStaffOrAdminActive();");
     });
 
     it("should restrict /item_return_records to active SERVIDOR, ADMIN, or the verified recipientUid (for get only), with client writes denied", () => {

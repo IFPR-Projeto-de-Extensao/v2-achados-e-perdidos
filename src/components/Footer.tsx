@@ -127,7 +127,7 @@ export const Footer: React.FC = () => {
             </Link>
           </div>
 
-          <p className="text-[11px] text-slate-400 dark:text-slate-500">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">
             © {new Date().getFullYear()} {t("campusName", "IFPR Campus Ivaiporã")}
           </p>
         </div>

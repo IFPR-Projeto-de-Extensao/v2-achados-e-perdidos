@@ -83,13 +83,13 @@ html.dark {
 
   input::placeholder,
   textarea::placeholder {
-    color: #94A3B8;
+    color: #64748B;
   }
 
   /* Dark mode modal & form element contrast refinement */
   html.dark input::placeholder,
   html.dark textarea::placeholder {
-    color: #64748B;
+    color: #94A3B8;
   }
 
   input:focus-visible,
@@ -188,4 +188,16 @@ html.high-contrast .text-\[\#16845B\],
 html.high-contrast .text-\[\#00843D\] {
   color: #00ff66 !important;
   text-decoration: underline !important;
+}
+
+/* Global Reduced Motion Support (WCAG 2.3.3) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -16,6 +16,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { useRouter } from "../context/RouterContext";
 import { SupportCategory } from "../types";
 import { submitSupportFeedback } from "../lib/supportFeedbackService";
 import { vibrateClick, vibrateSuccess, vibrateWarning } from "../lib/utils";
@@ -33,6 +34,7 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
   initialCategory = "FEEDBACK",
 }) => {
   const { currentUser, language, t, addToast } = useApp();
+  const { navigate } = useRouter();
 
   const [name, setName] = useState(currentUser?.name || "");
   const [email, setEmail] = useState(currentUser?.email || "");
@@ -40,7 +42,7 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [priority, setPriority] = useState<"BAIXA" | "MEDIA" | "ALTA">("MEDIA");
-  const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [submittedProtocol, setSubmittedProtocol] = useState<string | null>(null);
@@ -62,6 +64,18 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
       setErrorMessage(null);
     }
   }, [isOpen, initialCategory, currentUser]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -384,8 +398,8 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
               </p>
 
               {errorMessage && (
-                <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-500/20 text-xs text-red-700 dark:text-red-300 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+                <div id="contact-support-error" role="alert" className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-500/20 text-xs text-red-700 dark:text-red-300 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" aria-hidden="true" />
                   <span>{errorMessage}</span>
                 </div>
               )}
@@ -430,13 +444,14 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
               {/* User Identity Fields */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                  <label htmlFor="contact-name-input" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
                     {t("contactNameLabel", "Seu Nome Completo")} <span className="text-red-500">*</span>
                   </label>
                   <input
                     id="contact-name-input"
                     type="text"
                     required
+                    aria-describedby={errorMessage ? "contact-support-error" : undefined}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder={language === "en" ? "e.g., Jane Doe" : "Ex: João da Silva"}
@@ -445,13 +460,14 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                  <label htmlFor="contact-email-input" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
                     {t("contactEmailLabel", "Seu E-mail")} <span className="text-red-500">*</span>
                   </label>
                   <input
                     id="contact-email-input"
                     type="email"
                     required
+                    aria-describedby={errorMessage ? "contact-support-error" : undefined}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={language === "en" ? "user@ifpr.edu.br" : "usuario@ifpr.edu.br"}
@@ -463,13 +479,14 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
               {/* Subject & Priority */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2 space-y-1.5">
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                  <label htmlFor="contact-subject-input" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
                     {t("contactSubjectLabel", "Assunto")} <span className="text-red-500">*</span>
                   </label>
                   <input
                     id="contact-subject-input"
                     type="text"
                     required
+                    aria-describedby={errorMessage ? "contact-support-error" : undefined}
                     value={subject}
                     onChange={(e) => setSubject(e.target.value)}
                     placeholder={
@@ -494,7 +511,7 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                  <label htmlFor="contact-priority-select" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
                     {t("contactPriorityLabel", "Prioridade")}
                   </label>
                   <select
@@ -512,13 +529,14 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
 
               {/* Message Description */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                <label htmlFor="contact-message-input" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
                   {t("contactMessageLabel", "Mensagem / Descrição Detalhada")} <span className="text-red-500">*</span>
                 </label>
                 <textarea
                   id="contact-message-input"
                   required
                   rows={4}
+                  aria-describedby={errorMessage ? "contact-support-error" : undefined}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder={
@@ -534,20 +552,39 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({
                 />
               </div>
 
-              {/* Diagnostics Toggle */}
-              <label className="flex items-center space-x-2 text-xs text-neutral-600 dark:text-neutral-400 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeDiagnostics}
-                  onChange={(e) => setIncludeDiagnostics(e.target.checked)}
-                  className="w-4 h-4 rounded text-[#00843D] focus:ring-[#00843D] border-neutral-300 dark:border-neutral-700 dark:bg-neutral-900"
-                />
-                <span>
+              {/* Diagnostics Toggle & Privacy Notice */}
+              <div className="space-y-2 rounded-2xl bg-neutral-50 dark:bg-neutral-900/70 border border-neutral-200 dark:border-neutral-800 p-3">
+                <label htmlFor="contact-diagnostics-checkbox" className="flex items-start space-x-2 text-xs text-neutral-600 dark:text-neutral-300 cursor-pointer select-none">
+                  <input
+                    id="contact-diagnostics-checkbox"
+                    type="checkbox"
+                    checked={includeDiagnostics}
+                    onChange={(e) => setIncludeDiagnostics(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded text-[#00843D] focus:ring-[#00843D] border-neutral-300 dark:border-neutral-700 dark:bg-neutral-900"
+                  />
+                  <span>
+                    {language === "pt"
+                      ? "Incluir dados técnicos do dispositivo (resolução de tela, status online, idioma e rota)"
+                      : "Include basic device technical diagnostics (screen size, online status, language, and route)"}
+                  </span>
+                </label>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 pl-6 leading-relaxed">
                   {language === "pt"
-                    ? "Incluir dados técnicos do dispositivo (navegador, tela, status de conexão)"
-                    : "Include device technical diagnostics (browser, screen size, connection status)"}
-                </span>
-              </label>
+                    ? "Seu contato é enviado à equipe via e-mail SMTP, canal restrito no Discord e protocolo interno conforme a "
+                    : "Your message is routed to our team via SMTP email, restricted Discord channel, and ticket log under our "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      navigate("/politica-de-privacidade");
+                    }}
+                    className="font-semibold text-[#00843D] dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    {language === "pt" ? "Política de Privacidade" : "Privacy Policy"}
+                  </button>
+                  .
+                </p>
+              </div>
 
               {/* Form Action Buttons */}
               <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 flex flex-col sm:flex-row items-center justify-between gap-3">

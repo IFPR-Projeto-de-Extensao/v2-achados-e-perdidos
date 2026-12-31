@@ -1,5 +1,6 @@
 import type { ActionCodeSettings } from "firebase/auth";
 import type { ApprovalStatus, User, UserRole } from "../types";
+import { generateLocalInitialsAvatar } from "./avatarUtils";
 
 export const VALID_ADMIN_USER_ROLES = ["ALUNO", "SERVIDOR", "ADMIN", "INTRUSO"] as const;
 export const VALID_APPROVAL_STATUSES = ["APROVADO", "PENDENTE"] as const;
@@ -154,11 +155,18 @@ export function getDefaultCourseForRole(role: UserRole): string {
 function sanitizeAvatarInput(raw: unknown, fallbackName: string): string {
   if (typeof raw === "string") {
     const trimmed = raw.trim();
-    if (/^https:\/\//i.test(trimmed) && trimmed.length <= 2048) {
+    if (
+      /^https:\/\//i.test(trimmed) &&
+      !trimmed.toLowerCase().includes("dicebear.com") &&
+      trimmed.length <= 2048
+    ) {
+      return trimmed;
+    }
+    if (/^data:image\/svg\+xml;utf8,/i.test(trimmed) && trimmed.length <= 2048) {
       return trimmed;
     }
   }
-  return `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(fallbackName)}`;
+  return generateLocalInitialsAvatar(fallbackName);
 }
 
 export function validateAdminCreateUserInput(

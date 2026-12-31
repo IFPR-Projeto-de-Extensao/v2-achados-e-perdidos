@@ -355,6 +355,7 @@ export const MyItemsView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
           <button
             type="button"
+            aria-pressed={activeSubTab === "ALL"}
             onClick={() => {
               vibrateClick();
               setActiveSubTab("ALL");
@@ -370,6 +371,7 @@ export const MyItemsView: React.FC = () => {
 
           <button
             type="button"
+            aria-pressed={activeSubTab === "PERDIDO"}
             onClick={() => {
               vibrateClick();
               setActiveSubTab("PERDIDO");
@@ -385,6 +387,7 @@ export const MyItemsView: React.FC = () => {
 
           <button
             type="button"
+            aria-pressed={activeSubTab === "ENCONTRADO"}
             onClick={() => {
               vibrateClick();
               setActiveSubTab("ENCONTRADO");
@@ -400,6 +403,7 @@ export const MyItemsView: React.FC = () => {
 
           <button
             type="button"
+            aria-pressed={activeSubTab === "DEVOLVIDO"}
             onClick={() => {
               vibrateClick();
               setActiveSubTab("DEVOLVIDO");
@@ -421,6 +425,7 @@ export const MyItemsView: React.FC = () => {
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
+            aria-label={t("filterMyRecordsPlaceholder", "Filtrar meus registros...")}
             placeholder={t("filterMyRecordsPlaceholder", "Filtrar meus registros...")}
             className="w-full pl-9 pr-3.5 py-2 rounded-xl text-xs bg-[#F8FAFC] dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 focus:border-[#16845B] dark:focus:border-emerald-500 focus:outline-none text-[#172B2A] dark:text-white"
           />

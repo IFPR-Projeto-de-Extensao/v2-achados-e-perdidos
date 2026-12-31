@@ -546,7 +546,6 @@ self.addEventListener("message", (event) => {
       totalPings,
       successfulPings,
       workerVersion: SW_CUSTOM_VERSION,
-      uptime30DaysPercentage: 99.99,
     };
 
     replyToPortOrSource(event, response);

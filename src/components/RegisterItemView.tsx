@@ -10,6 +10,11 @@ import { auth } from "../lib/firebase";
 import { isAccountBlocked, resolveAccountStatus } from "../lib/accountStatusUtils";
 import { evaluateRegisterViewAccess } from "../lib/itemRegistrationPipeline";
 import {
+  DEFAULT_INSTITUTIONAL_CONTACT_POINT,
+  containsPersonalContactData,
+  sanitizePublicContactInfo,
+} from "../lib/itemPrivacyUtils";
+import {
   localize,
   translateCategory,
   translateLocationGroup,
@@ -269,11 +274,9 @@ export const RegisterItemView: React.FC = () => {
   const [locationComplement, setLocationComplement] = useState("");
   const [date, setDate] = useState(getTodayDateString());
   const [contactInfo, setContactInfo] = useState(
-    currentUser?.email || "localizamais0@gmail.com"
+    DEFAULT_INSTITUTIONAL_CONTACT_POINT
   );
-  const [contactPhone, setContactPhone] = useState(
-    currentUser?.phone ? formatPhone(currentUser.phone) : ""
-  );
+  const [contactPhone, setContactPhone] = useState("");
   const [imageUrl, setImageUrl] = useState<string>("");
   const [hasCustomImage, setHasCustomImage] = useState(false);
 
@@ -375,7 +378,7 @@ export const RegisterItemView: React.FC = () => {
       setLocation(IFPR_LOCATIONS[0]);
       setLocationComplement("");
       setDate(getTodayDateString());
-      setContactInfo(currentUser?.email || "localizamais0@gmail.com");
+      setContactInfo(currentUser?.email || "");
       setContactPhone(currentUser?.phone ? formatPhone(currentUser.phone) : "");
       setImageUrl("");
       setHasCustomImage(false);
@@ -563,7 +566,7 @@ export const RegisterItemView: React.FC = () => {
     setLocationComplement("");
     setDate(getTodayDateString());
     setContactPhone(currentUser?.phone ? formatPhone(currentUser.phone) : "");
-    setContactInfo(currentUser?.email || "localizamais0@gmail.com");
+    setContactInfo(currentUser?.email || "");
     setImageUrl("");
     setHasCustomImage(false);
     setCompressionStats(null);
@@ -669,6 +672,18 @@ export const RegisterItemView: React.FC = () => {
     }
     setCameraStatus("idle");
   };
+
+  useEffect(() => {
+    if (!cameraModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        stopCamera();
+        setCameraModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [cameraModalOpen]);
 
   const handleOpenCamera = async () => {
     setCameraModalOpen(true);
@@ -1061,15 +1076,13 @@ export const RegisterItemView: React.FC = () => {
         ? `${location.trim()} — ${locationComplement.trim()}`
         : location.trim();
 
-      const fullContact =
-        [
-          contactPhone.trim() ? `WhatsApp: ${contactPhone.trim()}` : "",
-          contactInfo.trim() ? `Contato/Ponto: ${contactInfo.trim()}` : "",
-        ]
-          .filter(Boolean)
-          .join(" | ") ||
-        currentUser?.email ||
-        "Contato Institucional IFPR";
+      const rawContactInput = contactInfo.trim();
+      const rawPhoneInput = contactPhone.trim();
+      const publicHoldingPoint = sanitizePublicContactInfo(rawContactInput);
+      const privateContactInfoValue = containsPersonalContactData(rawContactInput)
+        ? rawContactInput
+        : undefined;
+      const privateContactPhoneValue = rawPhoneInput || undefined;
 
       const res = await addItem({
         title: title.trim(),
@@ -1082,7 +1095,9 @@ export const RegisterItemView: React.FC = () => {
         location: fullLocation,
         date,
         imageUrl: hasCustomImage && imageUrl ? imageUrl.trim() : "",
-        contactInfo: fullContact,
+        contactInfo: publicHoldingPoint,
+        ...(privateContactInfoValue ? { privateContactInfo: privateContactInfoValue } : {}),
+        ...(privateContactPhoneValue ? { privateContactPhone: privateContactPhoneValue } : {}),
       });
 
       // Clear draft on successful persistence
@@ -1171,7 +1186,7 @@ export const RegisterItemView: React.FC = () => {
     setLocationComplement("");
     setDate(getTodayDateString());
     setContactPhone(currentUser?.phone ? formatPhone(currentUser.phone) : "");
-    setContactInfo(currentUser?.email || "localizamais0@gmail.com");
+    setContactInfo(currentUser?.email || "");
     setImageUrl("");
     setHasCustomImage(false);
     setCompressionStats(null);
@@ -1795,8 +1810,8 @@ export const RegisterItemView: React.FC = () => {
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     {L(
-                      "PNG, JPG ou WEBP — Uma foto nítida aumenta em até 80% as chances de devolução.",
-                      "PNG, JPG, or WEBP — A clear photo increases return chances by up to 80%."
+                      "PNG, JPG ou WEBP — Uma foto nítida facilita o reconhecimento do objeto pelo proprietário (evite expor rostos ou documentos abertos).",
+                      "PNG, JPG, or WEBP — A clear photo helps the rightful owner recognize the item (avoid showing faces or exposed personal IDs)."
                     )}
                   </p>
                 </div>
@@ -1838,14 +1853,14 @@ export const RegisterItemView: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
-                      <label className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-[#172B2A] dark:text-slate-200 text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5">
-                        <Upload className="w-3.5 h-3.5 text-[#16845B]" />
+                      <label className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-[#172B2A] dark:text-slate-200 text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 focus-within:ring-2 focus-within:ring-[#16845B] focus-within:ring-offset-2">
+                        <Upload className="w-3.5 h-3.5 text-[#16845B]" aria-hidden="true" />
                         <span>{L("Substituir Foto", "Replace Photo")}</span>
                         <input
                           type="file"
                           accept="image/*"
                           onChange={handleImageFileUpload}
-                          className="hidden"
+                          className="sr-only"
                         />
                       </label>
                       <button
@@ -1879,14 +1894,14 @@ export const RegisterItemView: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                    <label className="px-5 py-2.5 rounded-xl bg-[#16845B] hover:bg-[#064E3B] text-white text-xs font-bold shadow-xs transition-all cursor-pointer flex items-center gap-2">
-                      <Upload className="w-4 h-4" />
+                    <label className="px-5 py-2.5 rounded-xl bg-[#16845B] hover:bg-[#064E3B] text-white text-xs font-bold shadow-xs transition-all cursor-pointer flex items-center gap-2 focus-within:ring-2 focus-within:ring-[#16845B] focus-within:ring-offset-2">
+                      <Upload className="w-4 h-4" aria-hidden="true" />
                       <span>{L("Escolher do dispositivo", "Choose from device")}</span>
                       <input
                         type="file"
                         accept="image/*"
                         onChange={handleImageFileUpload}
-                        className="hidden"
+                        className="sr-only"
                       />
                     </label>
 
@@ -1903,8 +1918,8 @@ export const RegisterItemView: React.FC = () => {
               )}
 
               {isCompressing && (
-                <div className="flex items-center gap-2 p-3 rounded-xl bg-[#EBF5F0] dark:bg-emerald-950/40 text-[#064E3B] dark:text-emerald-300 text-xs font-semibold animate-pulse">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#16845B]" />
+                <div role="status" aria-live="polite" className="flex items-center gap-2 p-3 rounded-xl bg-[#EBF5F0] dark:bg-emerald-950/40 text-[#064E3B] dark:text-emerald-300 text-xs font-semibold animate-pulse">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#16845B]" aria-hidden="true" />
                   <span>
                     {L(
                       "Otimizando e comprimindo imagem para o aplicativo...",
@@ -2094,24 +2109,20 @@ export const RegisterItemView: React.FC = () => {
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                   {type === "ENCONTRADO"
                     ? L(
-                        "Informe o ponto institucional onde o objeto foi entregue (ex: Guarita, Secretaria) ou seu e-mail institucional.",
-                        "Enter the campus point where the object was handed in (e.g., Main Gate, Academic Office) or your institutional email."
+                        "Informe o ponto institucional onde o objeto está guardado (ex: Guarita Principal, SEBAC, Secretaria). Dados de telefone/WhatsApp são mantidos restritos à equipe do campus.",
+                        "Enter the institutional desk where the item is held (e.g., Main Gate, SEBAC, Academic Office). Optional phone/WhatsApp details remain restricted to campus staff."
                       )
                     : L(
-                        "Informe seu e-mail institucional ou número de WhatsApp para receber avisos sobre seu pertence.",
-                        "Enter your institutional email or WhatsApp number to receive alerts about your belonging."
+                        "Informe o ponto institucional de referência no catálogo público. Se desejar, adicione um telefone/WhatsApp privado para uso exclusivo da equipe de atendimento.",
+                        "Provide the institutional reference point for the public catalog. Optionally add a private phone/WhatsApp restricted to campus staff."
                       )}
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {/* E-mail ou Ponto de Guarda */}
+                {/* Ponto de Guarda Institucional (Público) */}
                 <UIFieldGroup
-                  label={
-                    type === "ENCONTRADO"
-                      ? L("Ponto de Guarda / E-mail", "Holding Point / Email")
-                      : L("E-mail de Contato", "Contact Email")
-                  }
+                  label={L("Ponto Institucional de Guarda / Atendimento", "Institutional Holding / Service Point")}
                   htmlFor="contact-input"
                   error={stepErrors.contactInfo}
                   required
@@ -2125,20 +2136,16 @@ export const RegisterItemView: React.FC = () => {
                     onChange={(e) => setContactInfo(e.target.value)}
                     hasError={Boolean(stepErrors.contactInfo)}
                     leftIcon={<Mail className="w-4 h-4" />}
-                    placeholder={
-                      type === "ENCONTRADO"
-                        ? L(
-                            "Ex: Guarita Principal ou meu.email@ifpr.edu.br",
-                            "e.g., Main Gate or my.email@ifpr.edu.br"
-                          )
-                        : L("seu.email@ifpr.edu.br", "your.email@ifpr.edu.br")
-                    }
+                    placeholder={L(
+                      "Ex: Guarita Principal / SEBAC — Campus Ivaiporã",
+                      "e.g., Main Gate / SEBAC — Campus Ivaiporã"
+                    )}
                   />
                 </UIFieldGroup>
 
-                {/* Telefone / WhatsApp */}
+                {/* Telefone / WhatsApp (Privado para Equipe) */}
                 <UIFieldGroup
-                  label={L("Telefone / WhatsApp (Opcional)", "Phone / WhatsApp (Optional)")}
+                  label={L("Telefone / WhatsApp (Privado — Opcional)", "Phone / WhatsApp (Private — Optional)")}
                   htmlFor="contact-phone-input"
                   error={stepErrors.contactPhone}
                 >
@@ -2384,7 +2391,7 @@ export const RegisterItemView: React.FC = () => {
             )}
 
             {/* Checkbox de Confirmação do Usuário */}
-            <div className="p-4 rounded-2xl bg-[#EBF5F0]/70 dark:bg-emerald-950/20 border border-[#16845B]/25">
+            <div className="p-4 rounded-2xl bg-[#EBF5F0]/70 dark:bg-emerald-950/20 border border-[#16845B]/25 space-y-2.5">
               <label className="flex items-start gap-3 cursor-pointer">
                 <input
                   id="confirm-review-checkbox"
@@ -2400,6 +2407,28 @@ export const RegisterItemView: React.FC = () => {
                   )}
                 </span>
               </label>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 pl-8 leading-relaxed">
+                {L(
+                  "Informações pessoais de contato ficam restritas à equipe de custódia. Consulte a ",
+                  "Personal contact details remain restricted to the custody team. Read the "
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate("/politica-de-privacidade")}
+                  className="font-semibold text-[#16845B] dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  {L("Política de Privacidade", "Privacy Policy")}
+                </button>
+                {L(" e os ", " and ")}
+                <button
+                  type="button"
+                  onClick={() => navigate("/termos-de-uso")}
+                  className="font-semibold text-[#16845B] dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  {L("Termos de Uso", "Terms of Use")}
+                </button>
+                .
+              </p>
             </div>
           </div>
 
@@ -2671,7 +2700,12 @@ export const RegisterItemView: React.FC = () => {
           MODAL DA CÂMERA (LIMPO E DIRECIONADO)
           ========================================================================= */}
       {cameraModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="camera-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
+        >
           <div className="bg-white dark:bg-[#111827] rounded-2xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center space-x-2.5">
@@ -2679,7 +2713,7 @@ export const RegisterItemView: React.FC = () => {
                   <Camera className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-[#172B2A] dark:text-white">
+                  <h3 id="camera-modal-title" className="font-bold text-sm text-[#172B2A] dark:text-white">
                     {L("Tirar Foto com a Câmera", "Take Photo with Camera")}
                   </h3>
                   <p className="text-[11px] text-slate-500">

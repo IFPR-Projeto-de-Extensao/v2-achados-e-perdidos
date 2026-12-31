@@ -3,16 +3,19 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { LostFoundItem } from "../types";
 import { useApp } from "../context/AppContext";
+import { useRouter } from "../context/RouterContext";
 import { formatDateTime, formatSafeDateTime, safeParseDate, triggerVibration, vibrateClick, vibrateSuccess, vibrateCritical, isItemNew, getItemAgeText, getTodayDateString, isFutureDate, validateItemOccurrenceDate, validateItemTextFields, ITEM_FIELD_LIMITS } from "../lib/utils";
 import { auth } from "../lib/firebase";
 import { getItemPublicUrl, getItemQrValue } from "../lib/qrCodeUtils";
 import { QRCodeSVG } from "qrcode.react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { RestrictedQRViewModal } from "./RestrictedQRViewModal";
 import { AccessibleVoiceReader } from "./AccessibleVoiceReader";
 import { normalizeCategory, getCategoryDisplay, CANONICAL_ITEM_CATEGORIES } from "../lib/categoryUtils";
 import { canOperateFormalReturn, canReopenFormalReturn, canStartFormalReturnForItem } from "../lib/devolutionAuth";
 import { IFPR_LOCATIONS, IFPR_LOCATION_GROUPS } from "../data/mockData";
 import { escapeHtml, isSafeDataImageUrl } from "../lib/htmlSanitizer";
+import { sanitizePublicContactInfo, sanitizePublicRegisteredByName } from "../lib/itemPrivacyUtils";
 import {
   SupportedLanguage,
   getLocaleForLanguage,
@@ -172,6 +175,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
     language,
     t,
   } = useApp();
+  const { navigate } = useRouter();
   const L = (pt: string, en: string) => localize(language, pt, en);
   const fmtDate = (value: unknown) => formatSafeDate(value, undefined, language);
   const fmtDateTime = (value: unknown) => formatDateTime(value, undefined, language);
@@ -334,10 +338,32 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
     }
   };
 
+  const [reopenReason, setReopenReason] = useState("");
+  const [isReopeningReturn, setIsReopeningReturn] = useState(false);
+
+  // Destination Flow State
+  const [destinationModalOpen, setDestinationModalOpen] = useState(false);
+  const [destinationType, setDestinationType] = useState<"DOACAO" | "DESCARTE" | "LEILAO_PROJETO" | "OUTRO">("DOACAO");
+  const [destinationNotes, setDestinationNotes] = useState("");
+  const [isRegisteringDestination, setIsRegisteringDestination] = useState(false);
+
+  // Comments state
+  const [newCommentText, setNewCommentText] = useState("");
+  const [isPostingComment, setIsPostingComment] = useState(false);
+
+  // Institutional notification modal state
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (editItemModalOpen) {
+        if (staffSignatureModalOpen) {
+          setStaffSignatureModalOpen(false);
+        } else if (destinationModalOpen) {
+          setDestinationModalOpen(false);
+        } else if (emailModalOpen) {
+          setEmailModalOpen(false);
+        } else if (editItemModalOpen) {
           setEditItemModalOpen(false);
         } else if (claimModalOpen) {
           setClaimModalOpen(false);
@@ -355,23 +381,18 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [editItemModalOpen, claimModalOpen, returnModalOpen, remoteSignatureModalOpen, reopenModalOpen, onClose]);
-  const [reopenReason, setReopenReason] = useState("");
-  const [isReopeningReturn, setIsReopeningReturn] = useState(false);
-
-  // Destination Flow State
-  const [destinationModalOpen, setDestinationModalOpen] = useState(false);
-  const [destinationType, setDestinationType] = useState<"DOACAO" | "DESCARTE" | "LEILAO_PROJETO" | "OUTRO">("DOACAO");
-  const [destinationNotes, setDestinationNotes] = useState("");
-  const [isRegisteringDestination, setIsRegisteringDestination] = useState(false);
-
-  // Comments state
-  const [newCommentText, setNewCommentText] = useState("");
-  const [isPostingComment, setIsPostingComment] = useState(false);
-
-  // Institutional notification modal state
-  const [emailModalOpen, setEmailModalOpen] = useState(false);
-  const [recipientEmail, setRecipientEmail] = useState(currentItem?.contactInfo || "localizamais0@gmail.com");
+  }, [
+    staffSignatureModalOpen,
+    destinationModalOpen,
+    emailModalOpen,
+    editItemModalOpen,
+    claimModalOpen,
+    returnModalOpen,
+    remoteSignatureModalOpen,
+    reopenModalOpen,
+    onClose,
+  ]);
+  const [recipientEmail, setRecipientEmail] = useState("localizamais0@gmail.com");
   const [emailSubject, setEmailSubject] = useState(
     L(
       `[IFPR Achados & Perdidos] Consulta: ${currentItem?.title || "Item"}`,
@@ -388,7 +409,13 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
   useEffect(() => {
     if (!emailModalOpen) {
-      setRecipientEmail(currentItem?.contactInfo || "localizamais0@gmail.com");
+      const staffPrivateEmail =
+        (currentUser?.role === "ADMIN" || currentUser?.role === "SERVIDOR") &&
+        typeof currentItem?.privateContactInfo === "string" &&
+        currentItem.privateContactInfo.includes("@")
+          ? currentItem.privateContactInfo
+          : "localizamais0@gmail.com";
+      setRecipientEmail(staffPrivateEmail);
       setEmailSubject(
         L(
           `[IFPR Achados & Perdidos] Consulta: ${currentItem?.title || "Item"}`,
@@ -402,7 +429,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
         )
       );
     }
-  }, [emailModalOpen, currentItem?.id, currentItem?.title, currentItem?.contactInfo, currentUser?.name, language]);
+  }, [emailModalOpen, currentItem?.id, currentItem?.title, currentItem?.privateContactInfo, currentUser?.name, currentUser?.role, language]);
 
   // Restricted Public View QR Modal State
   const [showRestrictedQRView, setShowRestrictedQRView] = useState(false);
@@ -1418,11 +1445,16 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
   const itemComments = comments.filter((c) => c.itemId === currentItem.id);
 
   const handlePrintQRTag = () => {
-    const printWindow = window.open("", "_blank", "width=700,height=800");
-    if (!printWindow) {
-      addToast(L("Permita pop-ups no navegador para visualizar e imprimir a etiqueta em PDF.", "Allow browser pop-ups to preview and print the PDF tag."), "error");
-      return;
-    }
+    const localQrSvgMarkup = renderToStaticMarkup(
+      <QRCodeSVG
+        value={getItemPublicUrl(currentItem)}
+        size={140}
+        level="M"
+        includeMargin
+        bgColor="#FFFFFF"
+        fgColor="#0F172A"
+      />
+    );
     const htmlContent = `
       <!DOCTYPE html>
       <html>
@@ -1440,7 +1472,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
             .header h1 { font-size: 16px; color: #00843D; margin: 0; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; }
             .header p { font-size: 12px; color: #64748b; margin: 4px 0 0 0; font-weight: 600; }
             .qr-box { text-align: center; margin: 16px 0; padding: 16px; background: #f1f5f9; border-radius: 12px; border: 1px solid #e2e8f0; }
-            .qr-code-img { width: 140px; height: 140px; margin: 0 auto; }
+            .qr-code-svg { width: 140px; height: 140px; margin: 0 auto; display: flex; align-items: center; justify-content: center; }
             .qr-id { font-family: monospace; font-size: 13px; font-weight: bold; margin-top: 8px; color: #00843D; }
             .info-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 12px; }
             .info-table td { padding: 6px 4px; border-bottom: 1px solid #e2e8f0; }
@@ -1456,7 +1488,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
               <p>${escapeHtml(L("Achados e Perdidos • Etiqueta de Identificação", "Lost & Found • Identification Tag"))}</p>
             </div>
             <div class="qr-box">
-              <img class="qr-code-img" src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(getItemPublicUrl(currentItem))}" alt="${escapeHtml(L("Código QR", "QR Code"))}" />
+              <div class="qr-code-svg" role="img" aria-label="${escapeHtml(L("Código QR", "QR Code"))}">${localQrSvgMarkup}</div>
               <div class="qr-id">${escapeHtml(currentItem.qrCodeId || currentItem.id)}</div>
             </div>
             <table class="info-table">
@@ -1476,31 +1508,136 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
         </body>
       </html>
     `;
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
 
-    const btn = printWindow.document.getElementById("btnPrintTag");
-    if (btn) {
-      btn.addEventListener("click", () => {
-        printWindow.print();
-      });
+    const tryIframePrintFallback = (): boolean => {
+      try {
+        const iframe = document.createElement("iframe");
+        iframe.setAttribute("aria-hidden", "true");
+        iframe.style.position = "fixed";
+        iframe.style.right = "0";
+        iframe.style.bottom = "0";
+        iframe.style.width = "0";
+        iframe.style.height = "0";
+        iframe.style.border = "0";
+        iframe.srcdoc = htmlContent;
+
+        const cleanup = () => {
+          setTimeout(() => {
+            try {
+              iframe.remove();
+            } catch (_) {}
+          }, 1000);
+        };
+
+        iframe.onload = () => {
+          try {
+            const win = iframe.contentWindow;
+            if (!win) {
+              cleanup();
+              addToast(
+                L(
+                  "Não foi possível abrir a impressão neste navegador. Permita pop-ups ou utilize o botão 'Baixar QR PNG'.",
+                  "Could not open printing in this browser. Allow pop-ups or use the 'Download QR PNG' button."
+                ),
+                "warning"
+              );
+              return;
+            }
+            win.focus();
+            win.print();
+          } catch (_) {
+            addToast(
+              L(
+                "Não foi possível abrir a impressão neste navegador. Permita pop-ups ou utilize o botão 'Baixar QR PNG'.",
+                "Could not open printing in this browser. Allow pop-ups or use the 'Download QR PNG' button."
+              ),
+              "warning"
+            );
+          } finally {
+            cleanup();
+          }
+        };
+
+        document.body.appendChild(iframe);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    let printWindow: Window | null = null;
+    try {
+      printWindow = window.open("", "_blank", "width=700,height=800");
+    } catch (_) {
+      printWindow = null;
     }
 
-    printWindow.addEventListener("load", () => {
-      setTimeout(() => {
-        try {
-          printWindow.focus();
-          printWindow.print();
-        } catch (_) {}
-      }, 300);
-    });
+    if (!printWindow || printWindow.closed) {
+      const fallbackStarted = tryIframePrintFallback();
+      if (!fallbackStarted) {
+        addToast(
+          L(
+            "Pop-up bloqueado e impressão direta indisponível neste dispositivo. Permita pop-ups ou baixe o QR Code em PNG.",
+            "Pop-up blocked and direct printing unavailable on this device. Allow pop-ups or download the QR Code as PNG."
+          ),
+          "warning"
+        );
+      } else {
+        addToast(
+          L(
+            "Pop-up bloqueado pelo navegador. Abrindo a impressão da etiqueta diretamente na página.",
+            "Pop-up blocked by browser. Opening tag printing directly on the page."
+          ),
+          "info"
+        );
+      }
+      return;
+    }
 
-    setTimeout(() => {
+    try {
+      printWindow.document.open();
+      printWindow.document.write(htmlContent);
+      printWindow.document.close();
+
+      let didTriggerPrint = false;
+      const triggerPrintOnce = () => {
+        if (didTriggerPrint) return;
+        didTriggerPrint = true;
+        try {
+          if (printWindow && !printWindow.closed) {
+            printWindow.focus();
+            printWindow.print();
+          }
+        } catch (_) {}
+      };
+
+      const btn = printWindow.document.getElementById("btnPrintTag");
+      if (btn) {
+        btn.addEventListener("click", () => {
+          didTriggerPrint = false;
+          triggerPrintOnce();
+        });
+      }
+
+      printWindow.addEventListener("load", () => {
+        setTimeout(triggerPrintOnce, 300);
+      });
+      setTimeout(triggerPrintOnce, 600);
+    } catch (_) {
       try {
-        printWindow.focus();
-        printWindow.print();
+        printWindow.close();
       } catch (_) {}
-    }, 500);
+      const fallbackStarted = tryIframePrintFallback();
+      if (!fallbackStarted) {
+        addToast(
+          L(
+            "Não foi possível preparar a etiqueta para impressão. Permita pop-ups ou baixe o QR Code em PNG.",
+            "Could not prepare the tag for printing. Allow pop-ups or download the QR Code as PNG."
+          ),
+          "warning"
+        );
+      }
+    }
   };
 
   const handleSendEmailSubmit = async (e: React.FormEvent) => {
@@ -1837,14 +1974,16 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                   <button
                     key={idx}
                     type="button"
+                    aria-label={L(`Ver imagem ${idx + 1} de ${allImages.length}`, `View image ${idx + 1} of ${allImages.length}`)}
+                    aria-pressed={activeImageIndex === idx}
                     onClick={() => {
                       setMainImageError(false);
                       setActiveImageIndex(idx);
                     }}
-                    className={`w-14 h-14 rounded-xl overflow-hidden border transition-all cursor-pointer shrink-0 ${
+                    className={`w-14 h-14 rounded-xl overflow-hidden border transition-all cursor-pointer shrink-0 focus-visible:ring-2 focus-visible:ring-[#16845B] ${
                       activeImageIndex === idx
                         ? "border-[#16845B] ring-2 ring-[#16845B]/30 scale-105"
-                        : "border-slate-200 dark:border-slate-700 opacity-60 hover:opacity-100"
+                        : "border-slate-200 dark:border-slate-700 opacity-70 hover:opacity-100"
                     }`}
                   >
                     <img
@@ -2110,7 +2249,9 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                   {L("Cadastrado por", "Registered by")}
                 </span>
                 <span className="font-semibold text-[#172B2A] dark:text-slate-100 truncate block">
-                  {currentItem.registeredByName}
+                  {currentUser?.role === "ADMIN" || currentUser?.role === "SERVIDOR"
+                    ? currentItem.registeredByFullName || currentItem.registeredByName
+                    : sanitizePublicRegisteredByName(currentItem.registeredByRole)}
                 </span>
               </div>
             </div>
@@ -2132,9 +2273,19 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
               </p>
               {currentItem.contactInfo && (
                 <p className="text-xs font-semibold text-[#064E3B] dark:text-emerald-300 pt-1">
-                  {L("Ponto de atendimento / Contato:", "Service desk / Contact:")} {currentItem.contactInfo}
+                  {L("Ponto institucional de guarda:", "Institutional holding point:")}{" "}
+                  {sanitizePublicContactInfo(currentItem.contactInfo)}
                 </p>
               )}
+              {(currentUser?.role === "ADMIN" || currentUser?.role === "SERVIDOR") &&
+                (currentItem.privateContactPhone || currentItem.privateContactInfo) && (
+                  <p className="text-xs font-medium text-slate-600 dark:text-slate-300 pt-0.5">
+                    {L("Contato privado (restrito à equipe):", "Private contact (staff only):")}{" "}
+                    {[currentItem.privateContactPhone, currentItem.privateContactInfo]
+                      .filter(Boolean)
+                      .join(" • ")}
+                  </p>
+                )}
             </div>
 
             {/* Digital Signature Card (If Item is Returned or Signature in Progress) */}
@@ -2592,6 +2743,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                     required
                     value={newCommentText}
                     onChange={(e) => setNewCommentText(e.target.value)}
+                    aria-label={L("Escreva uma pergunta ou esclarecimento...", "Write a question or clarification...")}
                     placeholder={L("Escreva uma pergunta ou esclarecimento...", "Write a question or clarification...")}
                   />
                 </div>
@@ -2762,12 +2914,32 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
               <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                <span className="leading-relaxed">
-                  {L(
-                    "Sua solicitação será analisada pela equipe administrativa (SEBAC). Após aprovação, compareça ao setor munido de documento oficial com foto para retirar o pertence.",
-                    "Your claim will be reviewed by the administrative team (SEBAC). Once approved, visit the desk with an official photo ID to retrieve your item."
-                  )}
-                </span>
+                <div className="leading-relaxed space-y-1">
+                  <p>
+                    {L(
+                      "Sua solicitação será analisada pela equipe administrativa (SEBAC). Após aprovação, compareça ao setor munido de documento oficial com foto para retirar o pertence.",
+                      "Your claim will be reviewed by the administrative team (SEBAC). Once approved, visit the desk with an official photo ID to retrieve your item."
+                    )}
+                  </p>
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                    {L(
+                      "Os dados fornecidos nesta solicitação são usados exclusivamente para conferência de posse e trilha de auditoria conforme a ",
+                      "Details provided in this claim are used solely for ownership verification and audit logging under our "
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClaimModalOpen(false);
+                        onClose();
+                        navigate("/politica-de-privacidade");
+                      }}
+                      className="font-bold underline hover:opacity-80 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] rounded-xs"
+                    >
+                      {L("Política de Privacidade", "Privacy Policy")}
+                    </button>
+                    .
+                  </p>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
@@ -2802,10 +2974,15 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
       {/* Notification / Message Modal */}
       {emailModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="item-email-modal-title"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all duration-200"
+        >
           <div className="bg-white dark:bg-[#111827] text-[#172B2A] dark:text-slate-100 rounded-2xl sm:rounded-3xl p-6 max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-3">
-              <h3 className="font-bold text-base text-[#172B2A] dark:text-white flex items-center gap-2">
+              <h3 id="item-email-modal-title" className="font-bold text-base text-[#172B2A] dark:text-white flex items-center gap-2">
                 <Send className="w-5 h-5 text-[#16845B]" /> {L("Enviar Notificação Institucional", "Send Institutional Notification")}
               </h3>
               <button
@@ -2891,13 +3068,18 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
       {/* Devolution Registration Modal */}
       {returnModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-200 transition-all">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="item-return-modal-title"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-200 transition-all"
+        >
           <div className="bg-white dark:bg-[#111827] text-[#172B2A] dark:text-slate-100 rounded-2xl sm:rounded-3xl p-6 max-w-xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
                 <FileSignature className="w-5 h-5 text-[#16845B]" />
                 <div>
-                  <h3 className="font-bold text-base text-[#172B2A] dark:text-white">
+                  <h3 id="item-return-modal-title" className="font-bold text-base text-[#172B2A] dark:text-white">
                     {L("Registrar Devolução & Assinatura Digital", "Register Return & Digital Signature")}
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -2977,6 +3159,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
+                    aria-pressed={returnSignatureMode === "IN_PERSON_DEVICE"}
                     onClick={() => setReturnSignatureMode("IN_PERSON_DEVICE")}
                     className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                       returnSignatureMode === "IN_PERSON_DEVICE"
@@ -2995,6 +3178,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
                   <button
                     type="button"
+                    aria-pressed={returnSignatureMode === "REMOTE_EMAIL"}
                     onClick={() => setReturnSignatureMode("REMOTE_EMAIL")}
                     className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                       returnSignatureMode === "REMOTE_EMAIL"
@@ -3127,13 +3311,18 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
       {/* Reopen Return Modal (Admin Only) */}
       {reopenModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-200 transition-all">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="item-reopen-modal-title"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-200 transition-all"
+        >
           <div className="bg-white dark:bg-[#111827] text-[#172B2A] dark:text-slate-100 rounded-2xl sm:rounded-3xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <RotateCcw className="w-5 h-5 text-amber-500" />
                 <div>
-                  <h3 className="font-bold text-base text-[#172B2A] dark:text-white">
+                  <h3 id="item-reopen-modal-title" className="font-bold text-base text-[#172B2A] dark:text-white">
                     {L("Reabrir Devolução de Objeto", "Reopen Item Return")}
                   </h3>
                   <p className="text-[11px] text-slate-500">
@@ -3202,17 +3391,22 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
       {/* Destination Modal (Unclaimed Items) */}
       {destinationModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-200 transition-all">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="item-destination-modal-title"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-200 transition-all"
+        >
           <div className="bg-white dark:bg-[#111827] text-[#172B2A] dark:text-slate-100 rounded-2xl sm:rounded-3xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <PackageCheck className="w-5 h-5 text-[#16845B]" />
                 <div>
-                  <h3 className="font-bold text-base text-[#172B2A] dark:text-white">
+                  <h3 id="item-destination-modal-title" className="font-bold text-base text-[#172B2A] dark:text-white">
                     {L("Destinação de Pertence Não Reclamado", "Unclaimed Item Disposal")}
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    {L("Destinação Institucional (Até 60 dias)", "Institutional Disposal (Up to 60 days)")}
+                    {L("Destinação Institucional (Após 90 dias de guarda)", "Institutional Disposal (After 90-day custody)")}
                   </p>
                 </div>
               </div>
@@ -3291,13 +3485,18 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
       {/* Edit Item Modal (Authorized Users) */}
       {editItemModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="item-edit-modal-title"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all duration-200"
+        >
           <div className="bg-white dark:bg-[#111827] text-[#172B2A] dark:text-slate-100 rounded-2xl sm:rounded-3xl p-6 max-w-xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <Edit className="w-5 h-5 text-[#16845B]" />
                 <div>
-                  <h3 className="font-bold text-base text-[#172B2A] dark:text-white">
+                  <h3 id="item-edit-modal-title" className="font-bold text-base text-[#172B2A] dark:text-white">
                     {L("Editar Informações do Objeto", "Edit Item Details")}
                   </h3>
                   <p className="text-[11px] text-slate-500">
@@ -3321,7 +3520,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
             <form onSubmit={handleSaveEditedItem} className="space-y-4">
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
+                  <label htmlFor="edit-item-title-input" className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
                     {L("Título / Nome do Objeto *", "Item Title / Name *")}
                   </label>
                   <span
@@ -3337,6 +3536,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                   </span>
                 </div>
                 <UIInput
+                  id="edit-item-title-input"
                   type="text"
                   required
                   maxLength={ITEM_FIELD_LIMITS.TITLE}
@@ -3347,7 +3547,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
+                  <label htmlFor="edit-item-description-input" className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
                     {L("Descrição Detalhada", "Detailed Description")}
                   </label>
                   <span
@@ -3363,6 +3563,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                   </span>
                 </div>
                 <UITextarea
+                  id="edit-item-description-input"
                   rows={3}
                   maxLength={ITEM_FIELD_LIMITS.DESCRIPTION}
                   value={editDescription}
@@ -3388,7 +3589,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
+                    <label htmlFor="edit-item-location-select" className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
                       {L("Localização no Campus", "Campus Location")}
                     </label>
                     <span className="text-[10px] font-mono text-slate-500">
@@ -3396,6 +3597,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                     </span>
                   </div>
                   <UISelect
+                    id="edit-item-location-select"
                     value={editLocation}
                     onChange={(e) => setEditLocation(e.target.value)}
                   >
@@ -3417,8 +3619,9 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                 </div>
               </div>
 
-              <UIFieldGroup label={L("Data da Ocorrência", "Occurrence Date")} required>
+              <UIFieldGroup label={L("Data da Ocorrência", "Occurrence Date")} htmlFor="edit-item-date-input" required>
                 <UIInput
+                  id="edit-item-date-input"
                   type="date"
                   required
                   max={getTodayDateString()}
@@ -3430,7 +3633,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
+                    <label htmlFor="edit-item-color-input" className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
                       {L("Cor Predominante", "Primary Color")}
                     </label>
                     <span className="text-[10px] font-mono text-slate-500">
@@ -3438,6 +3641,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                     </span>
                   </div>
                   <UIInput
+                    id="edit-item-color-input"
                     type="text"
                     maxLength={ITEM_FIELD_LIMITS.COLOR}
                     value={editColor}
@@ -3447,7 +3651,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
+                    <label htmlFor="edit-item-brand-input" className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
                       {L("Marca / Fabricante", "Brand / Manufacturer")}
                     </label>
                     <span className="text-[10px] font-mono text-slate-500">
@@ -3455,6 +3659,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                     </span>
                   </div>
                   <UIInput
+                    id="edit-item-brand-input"
                     type="text"
                     maxLength={ITEM_FIELD_LIMITS.BRAND}
                     value={editBrand}
@@ -3465,7 +3670,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
+                  <label htmlFor="edit-item-contact-input" className="block text-xs font-semibold text-[#172B2A] dark:text-slate-200">
                     {L("Contato / Instruções de Devolução", "Contact / Return Instructions")}
                   </label>
                   <span className="text-[10px] font-mono text-slate-500">
@@ -3473,6 +3678,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
                   </span>
                 </div>
                 <UIInput
+                  id="edit-item-contact-input"
                   type="text"
                   maxLength={ITEM_FIELD_LIMITS.CONTACT_INFO}
                   value={editContactInfo}
@@ -3510,13 +3716,18 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, onClose 
 
       {/* Staff Attendant Signature Modal */}
       {staffSignatureModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="item-staff-signature-modal-title"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all duration-200"
+        >
           <div className="bg-white dark:bg-[#111827] text-[#172B2A] dark:text-slate-100 rounded-2xl sm:rounded-3xl p-6 max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <FileSignature className="w-5 h-5 text-[#16845B]" />
                 <div>
-                  <h3 className="font-bold text-base text-[#172B2A] dark:text-white">
+                  <h3 id="item-staff-signature-modal-title" className="font-bold text-base text-[#172B2A] dark:text-white">
                     {L("Atestação Institucional do Atendente", "Staff Institutional Attestation")}
                   </h3>
                   <p className="text-[11px] text-slate-500">

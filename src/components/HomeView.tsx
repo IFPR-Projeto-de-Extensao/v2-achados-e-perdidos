@@ -183,6 +183,8 @@ export const HomeView: React.FC = () => {
               <input
                 id="home-search-input"
                 type="text"
+                aria-label={t("homeSearchPlaceholder", "Buscar objeto, cor, local ou código QR...")}
+                aria-expanded={showHistoryDropdown && searchHistory.length > 0}
                 value={quickSearch}
                 onFocus={() => setShowHistoryDropdown(true)}
                 onChange={(e) => setQuickSearch(e.target.value)}
@@ -401,6 +403,7 @@ export const HomeView: React.FC = () => {
           <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
             <button
               type="button"
+              aria-pressed={activeTypeFilter === "TODOS"}
               onClick={() => {
                 vibrateClick();
                 setActiveTypeFilter("TODOS");
@@ -415,6 +418,7 @@ export const HomeView: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-pressed={activeTypeFilter === "ENCONTRADO"}
               onClick={() => {
                 vibrateClick();
                 setActiveTypeFilter("ENCONTRADO");
@@ -429,6 +433,7 @@ export const HomeView: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-pressed={activeTypeFilter === "PERDIDO"}
               onClick={() => {
                 vibrateClick();
                 setActiveTypeFilter("PERDIDO");

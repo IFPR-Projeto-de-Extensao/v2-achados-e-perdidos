@@ -1,4 +1,6 @@
 import { getAdminAuth, getAdminFirestore, verifyServerlessCallerAccess } from "../_lib/firebaseAdmin.js";
+import { applyEndpointCorsPolicy } from "../_lib/corsPolicy.js";
+import { hashTechnicalId, redactLogMessage } from "../_lib/logRedaction.js";
 
 async function parseBody(req: any): Promise<any> {
   if (req.body) {
@@ -27,22 +29,22 @@ async function parseBody(req: any): Promise<any> {
   });
 }
 
-function sanitizeLog(message: any): string {
-  return String(message)
-    .replace(/bearer\s+[a-zA-Z0-9._-]+/gi, "Bearer [REDACTED]")
-    .replace(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, "[REDACTED_EMAIL]")
-    .replace(/key=[a-zA-Z0-9_-]+/gi, "key=[REDACTED]")
-    .replace(/token=[a-zA-Z0-9._-]+/gi, "token=[REDACTED]");
-}
-
 export default async function handler(req: any, res: any) {
-  // CORS Headers
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
+  const corsResult = applyEndpointCorsPolicy(req, res, {
+    policyClass: "ADMIN_SENSITIVE",
+    methods: "POST, OPTIONS",
+  });
+
+  if (!corsResult.allowed) {
+    return res.status(corsResult.statusCode || 403).json({
+      success: false,
+      error: corsResult.error || "Origem não autorizada.",
+      code: corsResult.code || "CORS_ORIGIN_FORBIDDEN",
+    });
+  }
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {
@@ -102,7 +104,9 @@ export default async function handler(req: any, res: any) {
 
   // 2. Validate Identity Binding: non-admins can only compensate their own account
   if (requestedUid && requestedUid !== callerUid && !isAdmin) {
-    console.warn(`[Compensation Rejected] Solicitante (${callerUid}) tentou compensar conta alheia (${requestedUid}). Acesso negado.`);
+    console.warn(
+      `[Compensation Rejected] Solicitante (${hashTechnicalId(callerUid, "uid")}) tentou compensar conta alheia (${hashTechnicalId(requestedUid, "uid")}). Acesso negado.`
+    );
     return res.status(403).json({
       success: false,
       error: "Acesso negado: Você só pode solicitar a compensação de sua própria conta recém-criada.",
@@ -138,7 +142,9 @@ export default async function handler(req: any, res: any) {
     const elapsedMs = now - creationTime;
 
     if (elapsedMs > 3 * 60 * 1000) {
-      console.warn(`[Compensation Rejected] Tentativa de compensação em conta antiga (${targetUid}, criada há ${Math.round(elapsedMs / 1000)}s). Abortando.`);
+      console.warn(
+        `[Compensation Rejected] Tentativa de compensação em conta antiga (${hashTechnicalId(targetUid, "uid")}, criada há ${Math.round(elapsedMs / 1000)}s). Abortando.`
+      );
       return res.status(403).json({
         success: false,
         error: "Compensação permitida apenas para cadastros recém-criados.",
@@ -158,7 +164,9 @@ export default async function handler(req: any, res: any) {
     // 6. Verify absence of document in Firestore /users/{targetUid}
     const docSnap = await adminFirestore.collection("users").doc(targetUid).get();
     if (docSnap.exists) {
-      console.warn(`[Compensation Rejected] Documento Firestore /users/${targetUid} já existe. Não compensar.`);
+      console.warn(
+        `[Compensation Rejected] Documento Firestore já existe para ${hashTechnicalId(targetUid, "uid")}. Não compensar.`
+      );
       return res.status(409).json({
         success: false,
         error: "Usuário já possui documento no Firestore.",
@@ -168,14 +176,19 @@ export default async function handler(req: any, res: any) {
 
     // 7. Delete orphaned newly created Auth account
     await adminAuth.deleteUser(targetUid);
-    console.log(`[Compensation Success] Conta órfã recém-criada ${targetUid} removida do Firebase Auth com sucesso.`);
+    console.log(
+      `[Compensation Success] Conta órfã recém-criada ${hashTechnicalId(targetUid, "uid")} removida do Firebase Auth com sucesso.`
+    );
 
     return res.status(200).json({
       success: true,
       message: "Compensação realizada com sucesso.",
     });
   } catch (err: any) {
-    console.error(`[Compensation Error] Falha ao processar compensação para ${targetUid}:`, sanitizeLog(err?.message || err));
+    console.error(
+      `[Compensation Error] Falha ao processar compensação para ${hashTechnicalId(targetUid, "uid")}:`,
+      redactLogMessage(err?.message || err)
+    );
     return res.status(500).json({
       success: false,
       error: "Erro interno ao processar compensação de cadastro.",

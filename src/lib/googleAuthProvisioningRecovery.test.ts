@@ -18,7 +18,7 @@ import { reconcileSingleUserProfile } from "../../api/_lib/firebaseAdmin";
 const DIVERGENT_UID_1 = "X2omCpteyoYBvuioTqptdL0CWUw1";
 const DIVERGENT_UID_2 = "h6lLceL8wjTpHezj21ko8WBbSVg1";
 const EXPECTED_FIRESTORE_RULES_SHA256 =
-  "7fa455e632a9d1831517fe7269e52d922b8614f903f0a28f025f6418812d95a5";
+  "3419bf83ae23779b18afcc8b6deb5efc0b8e7ec49f04cffd8f3a875720b4dcff";
 
 function createInMemoryAdminHarness(seed?: {
   users?: Record<string, Record<string, any>>;

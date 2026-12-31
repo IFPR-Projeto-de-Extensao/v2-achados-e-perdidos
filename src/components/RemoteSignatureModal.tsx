@@ -749,7 +749,7 @@ export const RemoteSignatureModal: React.FC<RemoteSignatureModalProps> = ({
       onClose={onClose}
       maxWidthClass="max-w-xl"
       zIndexClass="z-70"
-      ariaLabel={l("Assinatura Digital de Recebimento", "Digital Receipt Signature")}
+      ariaLabelledBy="remote-signature-modal-title"
     >
       <div className="p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto">
         {/* Header */}
@@ -759,10 +759,10 @@ export const RemoteSignatureModal: React.FC<RemoteSignatureModalProps> = ({
               <FileCheck2 className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-bold text-base text-[#172B2A] dark:text-white truncate">
+              <h3 id="remote-signature-modal-title" className="font-bold text-base text-[#172B2A] dark:text-white truncate">
                 {l("Assinatura Digital de Recebimento", "Digital Receipt Signature")}
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold">
+              <p className="text-xs text-slate-600 dark:text-slate-400 uppercase tracking-wider font-semibold">
                 {l("Termo Oficial IFPR Campus Ivaiporã", "Official IFPR Ivaiporã Campus Term")}
               </p>
             </div>
@@ -770,7 +770,7 @@ export const RemoteSignatureModal: React.FC<RemoteSignatureModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-[#172B2A] dark:hover:text-white transition-colors cursor-pointer shrink-0"
+            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#172B2A] dark:hover:text-white transition-colors cursor-pointer shrink-0 focus-visible:ring-2 focus-visible:ring-[#16845B]"
             aria-label={l("Fechar janela", "Close modal")}
           >
             <X className="w-4 h-4" />
@@ -779,7 +779,7 @@ export const RemoteSignatureModal: React.FC<RemoteSignatureModalProps> = ({
 
         {/* 1. STATE: CHECKING AUTHENTICITY WITH VISUAL LOADING FEEDBACK */}
         {verificationStatus === "CHECKING" && (
-          <div className="py-12 text-center space-y-4 animate-in fade-in">
+          <div role="status" aria-live="polite" className="py-12 text-center space-y-4 animate-in fade-in">
             <div className="relative w-16 h-16 mx-auto">
               <div className="w-16 h-16 rounded-2xl bg-[#EBF5F0] dark:bg-emerald-950/40 text-[#16845B] dark:text-emerald-400 border border-[#16845B]/20 flex items-center justify-center animate-pulse">
                 <ShieldCheck className="w-8 h-8" />

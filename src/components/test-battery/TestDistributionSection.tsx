@@ -61,7 +61,7 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
   battery,
   onUpdateBattery,
   onOpenAddParticipantModal,
-  currentUserEmail = "paulocauan39@gmail.com",
+  currentUserEmail = "",
   currentUserName = "Administrador Geral",
   darkMode,
   isAdmin = true,
@@ -702,9 +702,14 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                 const colorClass = colorPalettes[idx % colorPalettes.length];
 
                 return (
-                  <div
+                  <button
                     key={p.id}
-                    className={`${colorClass} h-full transition-all duration-300 relative group cursor-pointer`}
+                    type="button"
+                    aria-label={l(
+                      `${p.name}: ${count} testes (${widthPct.toFixed(1)}%)`,
+                      `${p.name}: ${count} tests (${widthPct.toFixed(1)}%)`
+                    )}
+                    className={`${colorClass} h-full transition-all duration-300 relative group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white`}
                     style={{ width: `${widthPct}%` }}
                     title={l(
                       `${p.name}: ${count} testes (${widthPct.toFixed(1)}%)`,
@@ -775,10 +780,12 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
               const pctOfTotal = totalTests > 0 ? ((totalAssigned / totalTests) * 100).toFixed(0) : "0";
 
               return (
-                <div
+                <button
                   key={p.id}
+                  type="button"
+                  aria-pressed={isCurrent}
                   onClick={() => setSelectedParticipantId(p.id)}
-                  className={`p-3 rounded-xl border text-xs cursor-pointer transition flex flex-col justify-between gap-2.5 ${
+                  className={`w-full text-left p-3 rounded-xl border text-xs cursor-pointer transition flex flex-col justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
                     isCurrent
                       ? "border-emerald-600 bg-emerald-500/10 shadow-sm ring-1 ring-emerald-500/30"
                       : "border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700 bg-neutral-50/50 dark:bg-neutral-800/40"
@@ -844,7 +851,7 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                       <div className="font-extrabold text-rose-600 dark:text-rose-400">{problemCount}</div>
                     </div>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -1110,7 +1117,7 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                     <select
                       value={selectedCategoryFilter}
                       onChange={(e) => setSelectedCategoryFilter(e.target.value)}
-                      className={`w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border outline-none ${
+                      className={`w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
                         darkMode ? "bg-neutral-800 border-neutral-700 text-white" : "bg-neutral-50 border-neutral-300 text-neutral-900"
                       }`}
                     >
@@ -1170,7 +1177,7 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder={l("Buscar teste...", "Search test...")}
-                      className={`w-full text-xs pl-8 pr-2.5 py-1.5 rounded-lg border outline-none ${
+                      className={`w-full text-xs pl-8 pr-2.5 py-1.5 rounded-lg border outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
                         darkMode ? "bg-neutral-800 border-neutral-700 text-white" : "bg-neutral-50 border-neutral-300 text-neutral-900"
                       }`}
                     />
@@ -1278,7 +1285,7 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                                     const targetP = participants.find((p) => p.id === selectedId) || null;
                                     handleAssignSingleTestToParticipant(t.id, targetP);
                                   }}
-                                  className={`w-full text-xs font-semibold py-1 px-2 rounded-lg border outline-none cursor-pointer transition ${
+                                  className={`w-full text-xs font-semibold py-1 px-2 rounded-lg border outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] cursor-pointer transition ${
                                     isAssigned
                                       ? isMine
                                         ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700 font-bold"
@@ -1357,9 +1364,8 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
 
               <div className="grid grid-cols-1 gap-3">
                 {/* Strategy 1: Equal Split */}
-                <div
-                  onClick={() => setAutoStrategy("EQUAL_SPLIT")}
-                  className={`p-4 rounded-xl border-2 cursor-pointer transition flex items-start gap-3 ${
+                <label
+                  className={`p-4 rounded-xl border-2 cursor-pointer transition flex items-start gap-3 focus-within:ring-2 focus-within:ring-[#16845B] ${
                     autoStrategy === "EQUAL_SPLIT"
                       ? "border-emerald-600 bg-emerald-500/10"
                       : "border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700"
@@ -1367,6 +1373,7 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                 >
                   <input
                     type="radio"
+                    name="auto-distribution-strategy"
                     checked={autoStrategy === "EQUAL_SPLIT"}
                     onChange={() => setAutoStrategy("EQUAL_SPLIT")}
                     className="mt-1 text-emerald-600 cursor-pointer"
@@ -1378,19 +1385,18 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                         "1. Equal Split by Count (Round-Robin)"
                       )}
                     </h4>
-                    <p className="text-xs text-neutral-500 mt-0.5">
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5">
                       {l(
                         `Divide todos os ${totalTests} testes em partes iguais entre os ${totalParticipants} participantes (~${totalParticipants > 0 ? (totalTests / totalParticipants).toFixed(1) : 0} testes por pessoa).`,
                         `Divides all ${totalTests} tests equally among the ${totalParticipants} participants (~${totalParticipants > 0 ? (totalTests / totalParticipants).toFixed(1) : 0} tests per person).`
                       )}
                     </p>
                   </div>
-                </div>
+                </label>
 
                 {/* Strategy 2: Category Blocks */}
-                <div
-                  onClick={() => setAutoStrategy("CATEGORY_BLOCKS")}
-                  className={`p-4 rounded-xl border-2 cursor-pointer transition flex items-start gap-3 ${
+                <label
+                  className={`p-4 rounded-xl border-2 cursor-pointer transition flex items-start gap-3 focus-within:ring-2 focus-within:ring-[#16845B] ${
                     autoStrategy === "CATEGORY_BLOCKS"
                       ? "border-emerald-600 bg-emerald-500/10"
                       : "border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700"
@@ -1398,6 +1404,7 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                 >
                   <input
                     type="radio"
+                    name="auto-distribution-strategy"
                     checked={autoStrategy === "CATEGORY_BLOCKS"}
                     onChange={() => setAutoStrategy("CATEGORY_BLOCKS")}
                     className="mt-1 text-emerald-600 cursor-pointer"
@@ -1409,19 +1416,18 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                         "2. Distribution by Functional Category Blocks"
                       )}
                     </h4>
-                    <p className="text-xs text-neutral-500 mt-0.5">
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5">
                       {l(
                         "Atribui módulos e categorias completas a cada participante (ex: Autenticação para Paulo, QR Code para Gabriel).",
                         "Assigns complete functional modules and categories to each participant (e.g., Authentication to Paulo, QR Code to Gabriel)."
                       )}
                     </p>
                   </div>
-                </div>
+                </label>
 
                 {/* Strategy 3: Unassigned Only */}
-                <div
-                  onClick={() => setAutoStrategy("UNASSIGNED_ONLY")}
-                  className={`p-4 rounded-xl border-2 cursor-pointer transition flex items-start gap-3 ${
+                <label
+                  className={`p-4 rounded-xl border-2 cursor-pointer transition flex items-start gap-3 focus-within:ring-2 focus-within:ring-[#16845B] ${
                     autoStrategy === "UNASSIGNED_ONLY"
                       ? "border-emerald-600 bg-emerald-500/10"
                       : "border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700"
@@ -1429,6 +1435,7 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                 >
                   <input
                     type="radio"
+                    name="auto-distribution-strategy"
                     checked={autoStrategy === "UNASSIGNED_ONLY"}
                     onChange={() => setAutoStrategy("UNASSIGNED_ONLY")}
                     className="mt-1 text-emerald-600 cursor-pointer"
@@ -1440,14 +1447,14 @@ export const TestDistributionSection: React.FC<TestDistributionSectionProps> = (
                         `3. Balance Workload (Unassigned Tests Only: ${unassignedCount})`
                       )}
                     </h4>
-                    <p className="text-xs text-neutral-500 mt-0.5">
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5">
                       {l(
                         "Mantém as atribuições manuais existentes intactas e distribui apenas os testes pendentes para os participantes com menor carga de trabalho.",
                         "Keeps existing manual assignments intact and distributes only unassigned tests to participants with the lightest workload."
                       )}
                     </p>
                   </div>
-                </div>
+                </label>
               </div>
             </div>
 

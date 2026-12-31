@@ -146,6 +146,7 @@ export const NotificationsView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70">
           <button
             type="button"
+            aria-pressed={filter === "ALL"}
             onClick={() => {
               vibrateClick();
               setFilter("ALL");
@@ -161,6 +162,7 @@ export const NotificationsView: React.FC = () => {
 
           <button
             type="button"
+            aria-pressed={filter === "UNREAD"}
             onClick={() => {
               vibrateClick();
               setFilter("UNREAD");
@@ -187,6 +189,7 @@ export const NotificationsView: React.FC = () => {
 
           <button
             type="button"
+            aria-pressed={filter === "READ"}
             onClick={() => {
               vibrateClick();
               setFilter("READ");

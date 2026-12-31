@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 
 export const LOCAL_AVATAR_FALLBACK = "/avatar-placeholder.svg";
 
@@ -64,9 +64,82 @@ export function getGoogleProviderPhoto(fbUser?: any): string | null {
   return null;
 }
 
+const AVATAR_INSTITUTIONAL_PALETTES: ReadonlyArray<{ bg: string; fg: string; ring: string }> = [
+  { bg: "#E6F4EC", fg: "#006B31", ring: "#B7E1C8" },
+  { bg: "#E8F2FC", fg: "#1D4ED8", ring: "#BFDBFE" },
+  { bg: "#EEF2FF", fg: "#3730A3", ring: "#C7D2FE" },
+  { bg: "#ECFDF5", fg: "#047857", ring: "#A7F3D0" },
+  { bg: "#F0FDFA", fg: "#0F766E", ring: "#99F6E4" },
+  { bg: "#FEF3C7", fg: "#92400E", ring: "#FDE68A" },
+  { bg: "#F3E8FF", fg: "#6B21A8", ring: "#DDD6FE" },
+  { bg: "#F1F5F9", fg: "#334155", ring: "#CBD5E1" },
+];
+
+function escapeSvgText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function extractSafeInitials(name?: string | null): string {
+  if (!name || typeof name !== "string") return "U";
+  // Remove marcações HTML/XML e caracteres de controle antes de extrair iniciais
+  const cleaned = name
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "U";
+
+  const parts = cleaned.split(" ").filter(Boolean);
+  if (parts.length === 1) {
+    const chars = Array.from(parts[0]).slice(0, 2).join("");
+    return (chars || "U").toUpperCase();
+  }
+
+  const first = Array.from(parts[0])[0] || "";
+  const last = Array.from(parts[parts.length - 1])[0] || "";
+  return ((first + last) || "U").toUpperCase();
+}
+
+function computeDeterministicPaletteIndex(seed: string): number {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = ((hash << 5) - hash + seed.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash) % AVATAR_INSTITUTIONAL_PALETTES.length;
+}
+
 /**
- * Retorna a URL segura de avatar com fallback determinístico.
- * Lida de forma resiliente com valores nulos, vazios, indefinidos ou URLs inválidas.
+ * Gera localmente um avatar SVG determinístico com iniciais (sem chamadas a APIs externas).
+ * Protegido contra injeção XML/SVG/XSS via sanitização e escape estrito.
+ */
+export function generateLocalInitialsAvatar(name?: string | null): string {
+  const safeSeed =
+    name && typeof name === "string" && name.trim().length > 0
+      ? name.trim().toLowerCase()
+      : "user";
+  const initials = escapeSvgText(extractSafeInitials(name));
+  const palette = AVATAR_INSTITUTIONAL_PALETTES[computeDeterministicPaletteIndex(safeSeed)];
+
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Avatar">` +
+    `<rect width="128" height="128" rx="28" fill="${palette.bg}"/>` +
+    `<rect x="3" y="3" width="122" height="122" rx="25" fill="none" stroke="${palette.ring}" stroke-width="4"/>` +
+    `<text x="64" y="75" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="46" font-weight="700" letter-spacing="1" fill="${palette.fg}">${initials}</text>` +
+    `</svg>`;
+
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * Retorna a URL segura de avatar com fallback determinístico 100% local.
+ * Preserva fotos reais (Google OAuth, Storage, Base64 customizado) e intercepta
+ * URLs legadas do api.dicebear.com para evitar envio de nomes a terceiros.
  */
 export function getSafeAvatarUrl(avatarUrl?: string | null, name?: string | null): string {
   if (
@@ -74,21 +147,21 @@ export function getSafeAvatarUrl(avatarUrl?: string | null, name?: string | null
     typeof avatarUrl === "string" &&
     avatarUrl.trim().length > 0 &&
     avatarUrl.trim() !== "undefined" &&
-    avatarUrl.trim() !== "null"
+    avatarUrl.trim() !== "null" &&
+    !avatarUrl.trim().toLowerCase().includes("dicebear.com")
   ) {
     return avatarUrl.trim();
   }
-  const cleanName = (name && typeof name === "string" && name.trim().length > 0) ? name.trim() : "User";
-  return `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(cleanName)}`;
+  return generateLocalInitialsAvatar(name);
 }
 
 /**
- * Manipulador à prova de falhas para o evento onError de avatares.
+ * Manipulador à prova de falhas para o evento onError de avatares (100% local, sem chamadas externas).
  * Elimina completamente qualquer possibilidade de loop recursivo infinito:
- * 
- * 1. Falha na foto primária (Google, Custom, etc.) -> Aplica DiceBear SVG
- * 2. Falha subsequente no DiceBear (rede indisponível/offline) -> Aplica asset local /avatar-placeholder.svg
- * 3. Falha no asset local (servidor estático 404/offline) -> Aplica inline SVG data URI
+ *
+ * 1. Falha na foto primária (Google, Custom, URL legada) -> Aplica SVG local determinístico com iniciais
+ * 2. Falha subsequente no SVG com iniciais -> Aplica asset local /avatar-placeholder.svg
+ * 3. Falha no asset local (servidor estático 404/offline) -> Aplica inline SVG data URI imutável
  * 4. Qualquer erro subsequente -> Desliga incondicionalmente (target.onerror = null) e não altera src
  */
 export function handleAvatarError(
@@ -99,36 +172,16 @@ export function handleAvatarError(
   if (!target) return;
 
   const currentSrc = target.src || "";
-  const cleanName = (name && typeof name === "string" && name.trim().length > 0) ? name.trim() : "User";
-  const dicebearUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(cleanName)}`;
 
-  // Se já está no fallback final ou no SVG inline, encerra incondicionalmente sem loop
+  // Se já está no fallback final imutável, encerra incondicionalmente sem loop
   if (
     target.dataset?.fallbackApplied === "final" ||
-    currentSrc.startsWith("data:image/svg+xml")
+    currentSrc === INLINE_AVATAR_SVG_DATA_URI
   ) {
     target.onerror = null;
-    return;
-  }
-
-  // Se a falha ocorreu na URL primária (Google, foto customizada, etc.) e ainda não tentou DiceBear
-  if (!target.dataset?.fallbackApplied && !currentSrc.includes("dicebear.com")) {
     if (target.dataset) {
-      target.dataset.fallbackApplied = "dicebear";
+      target.dataset.fallbackApplied = "final";
     }
-    // Desativa o onerror nativo antes de trocar a URL para evitar loops síncronos
-    target.onerror = null;
-    target.src = dicebearUrl;
-    return;
-  }
-
-  // Se a falha ocorreu no DiceBear (offline / CDN inacessível / bloqueada) e ainda não tentou o SVG local
-  if (target.dataset?.fallbackApplied === "dicebear" || currentSrc.includes("dicebear.com")) {
-    if (target.dataset) {
-      target.dataset.fallbackApplied = "local";
-    }
-    target.onerror = null;
-    target.src = LOCAL_AVATAR_FALLBACK;
     return;
   }
 
@@ -142,9 +195,23 @@ export function handleAvatarError(
     return;
   }
 
-  // Salvaguarda final: desativa qualquer manipulador e não altera mais o src
-  target.onerror = null;
-  if (target.dataset) {
-    target.dataset.fallbackApplied = "final";
+  // Se a falha ocorreu no SVG com iniciais, aplica o asset estático local /avatar-placeholder.svg
+  if (
+    target.dataset?.fallbackApplied === "initials" ||
+    (currentSrc.startsWith("data:image/svg+xml") && currentSrc !== INLINE_AVATAR_SVG_DATA_URI)
+  ) {
+    if (target.dataset) {
+      target.dataset.fallbackApplied = "local";
+    }
+    target.onerror = null;
+    target.src = LOCAL_AVATAR_FALLBACK;
+    return;
   }
+
+  // Se a falha ocorreu na URL primária (Google, foto customizada, URL externa/legada), aplica iniciais locais
+  if (target.dataset) {
+    target.dataset.fallbackApplied = "initials";
+  }
+  target.onerror = null;
+  target.src = generateLocalInitialsAvatar(name);
 }

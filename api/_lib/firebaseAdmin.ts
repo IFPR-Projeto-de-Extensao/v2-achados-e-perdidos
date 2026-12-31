@@ -3,6 +3,7 @@ import fs from "fs";
 import { getApps, initializeApp, cert, type App } from "firebase-admin/app";
 import { getAuth, type Auth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { hashTechnicalId, redactLogMessage } from "./logRedaction.js";
 
 let cachedAppConfig: any = null;
 function getLazyFirebaseAppConfig(): any {
@@ -43,7 +44,9 @@ export const FIREBASE_PROJECT_ID =
 
 export const FIRESTORE_DATABASE_ID =
   (getLazyFirebaseAppConfig() as any)?.firestoreDatabaseId ||
-  (process.env.FIRESTORE_DATABASE_ID && process.env.FIRESTORE_DATABASE_ID !== "default"
+  (process.env.FIRESTORE_DATABASE_ID &&
+  process.env.FIRESTORE_DATABASE_ID !== "default" &&
+  process.env.FIRESTORE_DATABASE_ID !== "(default)"
     ? process.env.FIRESTORE_DATABASE_ID
     : undefined) ||
   "ai-studio-ifprachadosperdi-d3034e26-954c-413d-8c6d-f7e508afe8b1";
@@ -583,7 +586,10 @@ export async function reconcileSingleUserProfile(options: {
       }
       claimsSynced = true;
     } catch (claimErr: any) {
-      console.warn(`[Profile Reconcile Warning] Falha ao sincronizar claims para ${cleanUid}:`, claimErr?.message || claimErr);
+      console.warn(
+        `[Profile Reconcile Warning] Falha ao sincronizar claims para ${hashTechnicalId(cleanUid, "uid")}:`,
+        redactLogMessage(claimErr?.message || claimErr)
+      );
     }
   }
 

@@ -1,15 +1,6 @@
 import app from "../server.js";
 import { applySecurityHeaders } from "./_lib/securityHeaders.js";
-
-function sanitizeLogDetail(value: any): any {
-  if (!value) return value;
-  const str = typeof value === "string" ? value : String(value);
-  return str
-    .replace(/bearer\s+[a-zA-Z0-9._-]+/gi, "Bearer [REDACTED]")
-    .replace(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, "[REDACTED_EMAIL]")
-    .replace(/key=[a-zA-Z0-9_-]+/gi, "key=[REDACTED]")
-    .replace(/token=[a-zA-Z0-9._-]+/gi, "token=[REDACTED]");
-}
+import { redactLogMessage, stripUrlQueryString } from "./_lib/logRedaction.js";
 
 export default async function handler(req: any, res: any) {
   // 1. Recover the true original request URL
@@ -58,7 +49,11 @@ export default async function handler(req: any, res: any) {
 
   req.url = targetUrl;
 
-  console.log(`[Vercel Serverless Invocation] ${req.method} ${req.url} [normalized from raw: ${req.headers?.["x-matched-path"] || "none"}]`);
+  const safeLoggedUrl = stripUrlQueryString(req.url);
+  const safeMatchedPath = req.headers?.["x-matched-path"]
+    ? stripUrlQueryString(String(req.headers["x-matched-path"]))
+    : "none";
+  console.log(`[Vercel Serverless Invocation] ${req.method} ${safeLoggedUrl} [normalized from raw: ${safeMatchedPath}]`);
 
   // 2. Execute Express app and reliably resolve when response completes
   return new Promise<void>((resolve) => {
@@ -86,10 +81,10 @@ export default async function handler(req: any, res: any) {
       app(req, res, (err: any) => {
         if (err) {
           console.error("[Vercel Serverless Express Error]:", {
-            error: sanitizeLogDetail(err?.message || String(err)),
+            error: redactLogMessage(err?.message || String(err)),
             name: err?.name,
             method: req.method,
-            url: req.url,
+            url: stripUrlQueryString(req.url),
           });
           if (!res.headersSent) {
             applySecurityHeaders(res);
@@ -111,7 +106,7 @@ export default async function handler(req: any, res: any) {
           res.end(
             JSON.stringify({
               success: false,
-              error: `Rota não encontrada: ${req.method} ${req.url}`,
+              error: `Rota não encontrada: ${req.method} ${stripUrlQueryString(req.url)}`,
             })
           );
         }
@@ -119,7 +114,7 @@ export default async function handler(req: any, res: any) {
       });
     } catch (handlerErr: any) {
       console.error("[Vercel Serverless Fatal Invocation Error]:", {
-        error: sanitizeLogDetail(handlerErr?.message || String(handlerErr)),
+        error: redactLogMessage(handlerErr?.message || String(handlerErr)),
         name: handlerErr?.name,
       });
       if (!res.headersSent) {

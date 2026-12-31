@@ -863,10 +863,10 @@ describe("Complementação Etapa 30 — Diagnóstico e Correção do Cadastro de
       );
     });
 
-    it("firestore.rules atualizado nas Etapas 3/4 mantém integridade verificada (SHA-256 7fa455e6...) enquanto o candidato da Etapa 30/31 permanece separado", () => {
+    it("firestore.rules atualizado na Etapa 1.2 mantém integridade verificada (SHA-256 3419bf83...) enquanto o candidato da Etapa 30/31 permanece separado", () => {
       const rulesBytes = fs.readFileSync(path.resolve(process.cwd(), "firestore.rules"));
       const sha = crypto.createHash("sha256").update(rulesBytes).digest("hex");
-      expect(sha).toBe("7fa455e632a9d1831517fe7269e52d922b8614f903f0a28f025f6418812d95a5");
+      expect(sha).toBe("3419bf83ae23779b18afcc8b6deb5efc0b8e7ec49f04cffd8f3a875720b4dcff");
 
       const candidatePath = path.resolve(
         process.cwd(),

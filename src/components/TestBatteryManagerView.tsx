@@ -2824,7 +2824,8 @@ export const TestBatteryManagerView: React.FC<TestBatteryManagerViewProps> = ({
                           <select
                             value={test.assignedToUserId || ""}
                             onChange={(e) => handleAssignTestToTester(test.id, e.target.value)}
-                            className={`text-xs font-semibold px-2 py-1.5 rounded-xl border outline-none max-w-[140px] truncate ${
+                            aria-label={l(`Atribuir ${test.id} a um participante`, `Assign ${test.id} to a participant`)}
+                            className={`text-xs font-semibold px-2 py-1.5 rounded-xl border outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] max-w-[140px] truncate ${
                               darkMode ? "bg-neutral-800 border-neutral-700 text-white" : "bg-white border-neutral-300 text-neutral-900"
                             }`}
                             title={l("Atribuir caso de teste a um participante", "Assign test case to a participant")}

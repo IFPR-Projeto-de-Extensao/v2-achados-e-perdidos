@@ -1,5 +1,6 @@
 import type { AccountStatus, User } from "../types";
-import type { Timestamp } from "firebase/firestore";
+import { Timestamp, deleteField } from "firebase/firestore";
+import { sanitizeFirestoreData } from "./shared-constants";
 import { safeParseDate } from "./utils";
 import type { SupportedLanguage } from "./i18n";
 
@@ -765,4 +766,123 @@ export function sortUsersByCreationDesc(users: User[]): User[] {
     const timeB = getUserCreationTimestamp(b);
     return timeB - timeA;
   });
+}
+
+export interface UserStatusTransitionData {
+  firestorePayload: Record<string, any>;
+  applyToLocalUser: (prevUser: User) => User;
+  parsedSuspendedUntil: Date | null;
+  trimmedReason: string;
+}
+
+/**
+ * Pure builder for updateUserStatus() Firestore payload + React local-state merger.
+ * - Fails loudly when an invalid `suspendedUntil` deadline is provided.
+ * - Writes `active: true` and `deleteField()` for `suspendedUntil` + `blockExpiresAt` on reactivation.
+ * - Clears residual `blockExpiresAt` on suspend/ban as well so no leftover block unlocks an
+ *   indefinite suspension or violates Firestore Rules.
+ * - Never injects `undefined` properties into React state (deletes cleared keys cleanly).
+ */
+export function buildUserStatusTransitionData(params: {
+  newStatus: AccountStatus;
+  reason?: string;
+  suspendedUntil?: string | Date | Timestamp | null;
+  actorId: string;
+  actorName: string;
+  actorEmail: string;
+  nowIso?: string;
+}): UserStatusTransitionData {
+  const { newStatus, reason, suspendedUntil, actorId, actorName, actorEmail } = params;
+  if (newStatus !== "active" && newStatus !== "suspended" && newStatus !== "banned") {
+    throw new Error(`Status de conta inválido: '${String(newStatus)}'.`);
+  }
+
+  const nowIso = params.nowIso || new Date().toISOString();
+  const trimmedReason = typeof reason === "string" ? reason.trim() : "";
+
+  let parsedSuspendedUntil: Date | null = null;
+  if (newStatus === "suspended" && suspendedUntil !== undefined) {
+    if (suspendedUntil === null) {
+      throw new Error(
+        "Prazo de suspensão inválido (null). Informe uma data futura válida ou escolha suspensão por tempo indeterminado."
+      );
+    }
+    if (typeof suspendedUntil === "string") {
+      const trimmedDeadline = suspendedUntil.trim();
+      if (!trimmedDeadline) {
+        throw new Error(
+          "Prazo de suspensão vazio. Informe uma data futura válida ou escolha suspensão por tempo indeterminado."
+        );
+      }
+      const isLocalInput = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(trimmedDeadline);
+      parsedSuspendedUntil = isLocalInput
+        ? parseLocalDateTimeInput(trimmedDeadline)
+        : safeParseDate(trimmedDeadline);
+    } else {
+      parsedSuspendedUntil = safeParseDate(suspendedUntil);
+    }
+
+    if (!parsedSuspendedUntil || Number.isNaN(parsedSuspendedUntil.getTime()) || parsedSuspendedUntil.getTime() <= 0) {
+      throw new Error(
+        "Prazo de suspensão inválido: informe uma data válida no futuro ou escolha suspensão por tempo indeterminado."
+      );
+    }
+  }
+
+  const firestoreSuspendedUntil =
+    newStatus === "suspended" && parsedSuspendedUntil
+      ? Timestamp.fromDate(parsedSuspendedUntil)
+      : deleteField();
+
+  const firestoreReason = trimmedReason ? trimmedReason : deleteField();
+
+  const firestorePayload: Record<string, any> = sanitizeFirestoreData({
+    status: newStatus,
+    ...(newStatus === "active" || newStatus === "suspended" ? { active: true } : {}),
+    statusUpdatedAt: nowIso,
+    statusUpdatedBy: actorName || actorEmail || "Administrador",
+    statusChangedAt: nowIso,
+    statusChangedBy: actorId,
+    statusChangedByName: actorName || actorEmail || "Administrador",
+    statusChangedByEmail: actorEmail || "",
+    statusReason: firestoreReason,
+    suspendedUntil: firestoreSuspendedUntil,
+    blockExpiresAt: deleteField(),
+  });
+
+  const applyToLocalUser = (prevUser: User): User => {
+    const nextUser: Record<string, any> = {
+      ...prevUser,
+      status: newStatus,
+      ...(newStatus === "active" || newStatus === "suspended" ? { active: true } : {}),
+      statusUpdatedAt: nowIso,
+      statusUpdatedBy: actorName || actorEmail || "Administrador",
+      statusChangedAt: nowIso,
+      statusChangedBy: actorId,
+      statusChangedByName: actorName || actorEmail || "Administrador",
+      statusChangedByEmail: actorEmail || "",
+    };
+
+    if (trimmedReason) {
+      nextUser.statusReason = trimmedReason;
+    } else {
+      delete nextUser.statusReason;
+    }
+
+    if (newStatus === "suspended" && parsedSuspendedUntil) {
+      nextUser.suspendedUntil = Timestamp.fromDate(parsedSuspendedUntil);
+    } else {
+      delete nextUser.suspendedUntil;
+    }
+
+    delete nextUser.blockExpiresAt;
+    return nextUser as User;
+  };
+
+  return {
+    firestorePayload,
+    applyToLocalUser,
+    parsedSuspendedUntil,
+    trimmedReason,
+  };
 }

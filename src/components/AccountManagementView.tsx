@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { User, AccountStatus, UserRole } from "../types";
 import { resolveAccountStatus, formatAccountStatusDetails, sortUsersByCreationDesc } from "../lib/accountStatusUtils";
@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 
 export const AccountManagementView: React.FC = () => {
-  const { allUsers, currentUser, updateUserStatus, updateUserRole, deleteUser, addToast, language, t } = useApp();
+  const { allUsers, currentUser, isRootAdmin, updateUserStatus, updateUserRole, deleteUser, addToast, language, t } = useApp();
   const L = (pt: string, en: string) => localize(language, pt, en);
   const locale = getLocaleForLanguage(language);
 
@@ -36,6 +36,18 @@ export const AccountManagementView: React.FC = () => {
   const [deleteConfirmationChecked, setDeleteConfirmationChecked] = useState(false);
   const [isReactivatingId, setIsReactivatingId] = useState<string | null>(null);
   const [isUpdatingRoleId, setIsUpdatingRoleId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!userToDelete) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isDeleting) {
+        setUserToDelete(null);
+        setDeleteConfirmationChecked(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [userToDelete, isDeleting]);
 
   // Filter and sort real users list: newest created accounts first (mais recente -> mais antiga)
   const filteredUsers = sortUsersByCreationDesc(
@@ -136,6 +148,7 @@ export const AccountManagementView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-1.5 bg-[#F8FAFC] dark:bg-slate-800/70 p-1 rounded-xl border border-slate-200 dark:border-slate-700 tabular-nums">
             <button
               type="button"
+              aria-pressed={statusFilter === "ALL"}
               onClick={() => {
                 vibrateClick();
                 setStatusFilter("ALL");
@@ -150,6 +163,7 @@ export const AccountManagementView: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-pressed={statusFilter === "active"}
               onClick={() => {
                 vibrateClick();
                 setStatusFilter("active");
@@ -164,6 +178,7 @@ export const AccountManagementView: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-pressed={statusFilter === "suspended"}
               onClick={() => {
                 vibrateClick();
                 setStatusFilter("suspended");
@@ -178,6 +193,7 @@ export const AccountManagementView: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-pressed={statusFilter === "banned"}
               onClick={() => {
                 vibrateClick();
                 setStatusFilter("banned");
@@ -199,6 +215,7 @@ export const AccountManagementView: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label={L("Buscar usuários por nome, e-mail, curso ou departamento", "Search users by name, email, course, or department")}
               placeholder={L("Buscar por nome, e-mail, curso...", "Search by name, email, department...")}
               className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-[#F8FAFC] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-[#172B2A] dark:text-white outline-none focus:ring-2 focus:ring-[#16845B]"
             />
@@ -265,7 +282,7 @@ export const AccountManagementView: React.FC = () => {
                                 </span>
                               )}
                             </p>
-                            <p className="text-[10px] text-slate-400 tabular-nums">
+                            <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
                               {u.courseOrDept || t("campusName")}
                               {u.registrationNumber ? ` • ${L("Matrícula:", "ID:")} ${u.registrationNumber}` : ""}
                               {u.createdAt ? ` • ${L("Cadastro:", "Joined:")} ${new Date(u.createdAt).toLocaleDateString(locale, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}
@@ -307,30 +324,31 @@ export const AccountManagementView: React.FC = () => {
                                   setIsUpdatingRoleId(null);
                                 }
                               }}
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase border cursor-pointer outline-none transition-all ${
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold uppercase border cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] focus-visible:ring-offset-1 transition-all ${
                                 u.role === "ADMIN"
-                                  ? "bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/30 hover:bg-purple-500/20"
+                                  ? "bg-purple-500/10 text-purple-800 dark:text-purple-300 border-purple-500/30 hover:bg-purple-500/20"
                                   : u.role === "SERVIDOR"
-                                  ? "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30 hover:bg-sky-500/20"
+                                  ? "bg-sky-500/10 text-sky-800 dark:text-sky-300 border-sky-500/30 hover:bg-sky-500/20"
                                   : u.role === "INTRUSO"
-                                  ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
+                                  ? "bg-amber-500/15 text-amber-900 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
                                   : "bg-[#EBF5F0] text-[#16845B] dark:bg-emerald-950/50 dark:text-emerald-400 border-[#16845B]/30 hover:bg-[#16845B]/15"
                               } ${isUpdatingRoleId === u.id ? "opacity-50 pointer-events-none" : ""}`}
                               title={L("Clique para alterar a função institucional deste usuário", "Click to change this user's institutional role")}
+                              aria-label={L(`Alterar função de ${u.name}`, `Change role for ${u.name}`)}
                             >
                               <option value="ALUNO" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-white">{translateUserRole("ALUNO", language).toUpperCase()}</option>
                               <option value="SERVIDOR" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-white">{translateUserRole("SERVIDOR", language).toUpperCase()}</option>
                               <option
                                 value="ADMIN"
-                                disabled={currentUser.email?.toLowerCase() !== "paulocauan39@gmail.com"}
+                                disabled={!isRootAdmin}
                                 className="bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                               >
-                                {translateUserRole("ADMIN", language).toUpperCase()} {currentUser.email?.toLowerCase() !== "paulocauan39@gmail.com" ? `(${t("rootAdminOnlyLabel")})` : ""}
+                                {translateUserRole("ADMIN", language).toUpperCase()} {!isRootAdmin ? `(${t("rootAdminOnlyLabel")})` : ""}
                               </option>
                               <option value="INTRUSO" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-white">{translateUserRole("INTRUSO", language).toUpperCase()}</option>
                             </select>
                             {u.roleAssignedBy && (
-                              <div className="text-[9px] text-slate-400 mt-0.5" title={L(`Atribuído por: ${u.roleAssignedByName || u.roleAssignedBy}`, `Assigned by: ${u.roleAssignedByName || u.roleAssignedBy}`)}>
+                              <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5" title={L(`Atribuído por: ${u.roleAssignedByName || u.roleAssignedBy}`, `Assigned by: ${u.roleAssignedByName || u.roleAssignedBy}`)}>
                                 {L("Designado", "Assigned")}
                               </div>
                             )}
@@ -509,7 +527,12 @@ export const AccountManagementView: React.FC = () => {
 
       {/* Permanent Deletion Confirmation Modal */}
       {userToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="account-delete-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+        >
           <div className="bg-white dark:bg-[#111827] rounded-2xl border border-red-200 dark:border-red-900/60 shadow-2xl max-w-lg w-full overflow-hidden animate-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="p-6 bg-red-50 dark:bg-red-950/40 border-b border-red-100 dark:border-red-900/50 flex items-start justify-between">
@@ -518,7 +541,7 @@ export const AccountManagementView: React.FC = () => {
                   <AlertOctagon className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-red-900 dark:text-red-200">
+                  <h3 id="account-delete-modal-title" className="text-base font-bold text-red-900 dark:text-red-200">
                     {t("confirmPermanentDeleteTitle")}
                   </h3>
                   <p className="text-xs text-red-700 dark:text-red-300/80">

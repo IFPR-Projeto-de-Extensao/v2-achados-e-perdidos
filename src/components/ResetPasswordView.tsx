@@ -254,7 +254,7 @@ export const ResetPasswordView: React.FC = () => {
 
         <div className="p-6 sm:p-8 space-y-6">
           {stage === "verifying" && (
-            <div className="py-10 text-center space-y-4">
+            <div role="status" aria-live="polite" className="py-10 text-center space-y-4">
               <RefreshCw className="w-8 h-8 text-[#16845B] animate-spin mx-auto" />
               <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
                 {language === "en"
@@ -311,7 +311,12 @@ export const ResetPasswordView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setShowNewPassword(!showNewPassword)}
-                      className="text-slate-400 hover:text-[#172B2A] dark:hover:text-white p-1 cursor-pointer"
+                      aria-label={
+                        showNewPassword
+                          ? language === "en" ? "Hide password" : "Ocultar senha"
+                          : language === "en" ? "Show password" : "Mostrar senha"
+                      }
+                      className="text-slate-500 dark:text-slate-400 hover:text-[#172B2A] dark:hover:text-white p-1 cursor-pointer"
                     >
                       {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>

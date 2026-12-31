@@ -7,7 +7,13 @@ import { doc, setDoc, getDoc, getDocs, collection } from "firebase/firestore";
 import fs from "fs";
 import path from "path";
 import { executeFirestoreItemDeletion } from "./catalogDeletionService";
+import {
+  assertIsolatedTestProjectId,
+  parseAndValidateEmulatorHost,
+  verifyCloudFirestoreEmulatorHandshake,
+} from "./firestoreEmulatorTestHelper";
 
+const DELETION_EMULATOR_PROJECT_ID = "localiza-deletion-emulator-test";
 const isEmulatorAvailable = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 let testEnv: RulesTestEnvironment | null = null;
 
@@ -17,12 +23,25 @@ describe.skipIf(!isEmulatorAvailable)(
     beforeAll(async () => {
       const rulesPath = path.resolve(process.cwd(), process.env.FIRESTORE_RULES_PATH || "firestore.rules");
       const rules = fs.readFileSync(rulesPath, "utf8");
-      const [host, portStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080").split(":");
+
+      assertIsolatedTestProjectId(DELETION_EMULATOR_PROJECT_ID);
+      const { host, port } = parseAndValidateEmulatorHost(process.env.FIRESTORE_EMULATOR_HOST);
+      const handshake = await verifyCloudFirestoreEmulatorHandshake({
+        host,
+        port,
+        projectId: DELETION_EMULATOR_PROJECT_ID,
+        hubHost: process.env.FIREBASE_EMULATOR_HUB,
+        timeoutMs: 3000,
+      });
+      if (!handshake.isReady) {
+        throw new Error(`[CatalogDeletionEmulator] ${handshake.reason}`);
+      }
+
       testEnv = await initializeTestEnvironment({
-        projectId: "localiza-deletion-emulator-test",
+        projectId: DELETION_EMULATOR_PROJECT_ID,
         firestore: {
           host,
-          port: Number(portStr),
+          port,
           rules,
         },
       });

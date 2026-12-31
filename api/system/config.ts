@@ -3,6 +3,8 @@ import {
   getAdminAuth,
   verifyServerlessCallerAccess,
 } from "../_lib/firebaseAdmin.js";
+import { applyEndpointCorsPolicy } from "../_lib/corsPolicy.js";
+import { hashTechnicalId, redactEmailForLog, redactLogMessage } from "../_lib/logRedaction.js";
 
 export interface SystemConfigState {
   maintenanceMode: boolean;
@@ -49,13 +51,22 @@ async function parseBody(req: any): Promise<any> {
 }
 
 export default async function handler(req: any, res: any) {
-  // CORS Headers
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
+  const isReadOnly = req.method === "GET" || req.method === "HEAD";
+  const corsResult = applyEndpointCorsPolicy(req, res, {
+    policyClass: isReadOnly ? "PUBLIC_READ" : "ADMIN_SENSITIVE",
+    methods: "GET, POST, OPTIONS",
+  });
+
+  if (!corsResult.allowed) {
+    return res.status(corsResult.statusCode || 403).json({
+      success: false,
+      error: corsResult.error || "Origem não autorizada.",
+      code: corsResult.code || "CORS_ORIGIN_FORBIDDEN",
+    });
+  }
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   // ----------------------------------------------------
@@ -84,7 +95,7 @@ export default async function handler(req: any, res: any) {
             localConfigState = currentConfig;
           }
         } catch (fsErr: any) {
-          console.warn("[System Config API] Aviso ao ler Firestore /system/config:", fsErr?.message || fsErr);
+          console.warn("[System Config API] Aviso ao ler Firestore /system/config:", redactLogMessage(fsErr?.message || fsErr));
         }
       }
 
@@ -98,7 +109,7 @@ export default async function handler(req: any, res: any) {
         },
       });
     } catch (err: any) {
-      console.error("[System Config API Error]:", err?.message || err);
+      console.error("[System Config API Error]:", redactLogMessage(err?.message || err));
       return res.status(200).json({
         success: true,
         config: { ...DEFAULT_SYSTEM_CONFIG, lastUpdated: new Date().toISOString() },
@@ -149,7 +160,7 @@ export default async function handler(req: any, res: any) {
       try {
         decoded = await adminAuth.verifyIdToken(token);
       } catch (tokenErr: any) {
-        console.warn("[System Config Security] verifyIdToken falhou na validação de assinatura:", tokenErr?.message || tokenErr);
+        console.warn("[System Config Security] verifyIdToken falhou na validação de assinatura:", redactLogMessage(tokenErr?.message || tokenErr));
         return res.status(401).json({
           success: false,
           error: "Token de autenticação inválido ou expirado. Assinatura não verificada.",
@@ -174,7 +185,9 @@ export default async function handler(req: any, res: any) {
       const isAdmin = callerAccess.isAdmin;
 
       if (!isAdmin) {
-        console.warn(`[System Config Security] Acesso negado para UID ${adminUid} (${adminEmail}) - Não possui privilégios ADMIN.`);
+        console.warn(
+          `[System Config Security] Acesso negado para ${hashTechnicalId(adminUid, "uid")} (${redactEmailForLog(adminEmail)}) - Não possui privilégios ADMIN.`
+        );
         return res.status(403).json({
           success: false,
           error: "Acesso negado. Apenas administradores autorizados do IFPR possuem permissão para alterar as configurações do sistema.",
@@ -225,18 +238,20 @@ export default async function handler(req: any, res: any) {
             timestamp: updated.lastUpdated,
           });
         } catch (fsWriteErr: any) {
-          console.warn("[System Config API] Aviso ao persistir no Firestore:", fsWriteErr?.message || fsWriteErr);
+          console.warn("[System Config API] Aviso ao persistir no Firestore:", redactLogMessage(fsWriteErr?.message || fsWriteErr));
         }
       }
 
-      console.info(`[System Config Updated] Modo Manutenção: ${updated.maintenanceMode} por ${updated.updatedBy} (${adminUid})`);
+      console.info(
+        `[System Config Updated] Modo Manutenção: ${updated.maintenanceMode} por ${hashTechnicalId(adminUid, "uid")}`
+      );
 
       return res.status(200).json({
         success: true,
         config: updated,
       });
     } catch (postErr: any) {
-      console.error("[System Config POST Error]:", postErr?.message || postErr);
+      console.error("[System Config POST Error]:", redactLogMessage(postErr?.message || postErr));
       return res.status(500).json({
         success: false,
         error: "Erro interno ao atualizar configuração do sistema.",

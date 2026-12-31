@@ -656,8 +656,8 @@ describe("Etapa 6 — Autenticação, Criação Administrativa e Primeiro Acesso
     expect(dashboardSrc).toContain("isVerifiedRootAdminAuthUser(auth.currentUser)");
     expect(dashboardSrc).toContain('{isRootAdminUser && <option value="ADMIN">');
 
-    // Protected firestore.rules SHA-256 must match Etapa 4 homologated hash
-    expect(rulesSha256).toBe("7fa455e632a9d1831517fe7269e52d922b8614f903f0a28f025f6418812d95a5");
+    // Protected firestore.rules SHA-256 must match Etapa 1.2 hardened hash
+    expect(rulesSha256).toBe("3419bf83ae23779b18afcc8b6deb5efc0b8e7ec49f04cffd8f3a875720b4dcff");
   });
 
   it("Etapa 6.2: blocks UID_MISMATCH between Auth and Firestore without generating links, altering DB, or leaking sensitive data", async () => {

@@ -41,9 +41,7 @@ export const ImageAnalyzerView: React.FC = () => {
   } = useApp();
   const l = (pt: string, en: string) => localize(language, pt, en);
 
-  const [selectedImage, setSelectedImage] = useState<string>(
-    "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800&auto=format&fit=crop&q=80"
-  );
+  const [selectedImage, setSelectedImage] = useState<string>("");
   const [customContext, setCustomContext] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<AIAnalysisResult | null>(null);
@@ -153,33 +151,7 @@ export const ImageAnalyzerView: React.FC = () => {
     }
   };
 
-  // Preset sample images
-  const sampleImages = [
-    {
-      label: l("Relógio Casio", "Casio Watch"),
-      url: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800&auto=format&fit=crop&q=80",
-    },
-    {
-      label: l("Garrafa Térmica", "Insulated Bottle"),
-      url: "https://images.unsplash.com/photo-1602143407151-7111542de6e8?w=800&auto=format&fit=crop&q=80",
-    },
-    {
-      label: l("Calculadora", "Calculator"),
-      url: "https://images.unsplash.com/photo-1594980596870-8aa52a78d8cd?w=800&auto=format&fit=crop&q=80",
-    },
-    {
-      label: l("Carteira de Couro", "Leather Wallet"),
-      url: "https://images.unsplash.com/photo-1627123424574-724758594e93?w=800&auto=format&fit=crop&q=80",
-    },
-    {
-      label: l("Casaco / Moletom", "Jacket / Hoodie"),
-      url: "https://images.unsplash.com/photo-1556905055-8f358a7a47b2?w=800&auto=format&fit=crop&q=80",
-    },
-    {
-      label: l("Chaves com Chaveiro", "Keys with Keychain"),
-      url: "https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80",
-    },
-  ];
+  // External stock sample URLs removed (PRIV-11) — users upload or capture a real photo locally.
 
   // Call Gemini 3.1 Pro Preview Image Analysis Endpoint
   const handleAnalyzeImage = async () => {
@@ -392,12 +364,24 @@ export const ImageAnalyzerView: React.FC = () => {
             </h2>
 
             {/* Image Preview Box */}
-            <div className="relative aspect-4/3 rounded-2xl overflow-hidden bg-neutral-100 dark:bg-neutral-900 border-2 border-dashed border-neutral-300 dark:border-neutral-700 group">
-              <img
-                src={selectedImage}
-                alt={l("Objeto para análise", "Item for analysis")}
-                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-              />
+            <div className="relative aspect-4/3 rounded-2xl overflow-hidden bg-neutral-100 dark:bg-neutral-900 border-2 border-dashed border-neutral-300 dark:border-neutral-700 group flex items-center justify-center">
+              {selectedImage ? (
+                <img
+                  src={selectedImage}
+                  alt={l("Objeto selecionado para análise", "Selected item for analysis")}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                />
+              ) : (
+                <div className="p-6 text-center space-y-2 text-neutral-600 dark:text-neutral-300">
+                  <ImageIcon className="w-10 h-10 mx-auto text-neutral-500" aria-hidden="true" />
+                  <p className="text-xs font-semibold">
+                    {l(
+                      "Envie uma foto real ou utilize a câmera para iniciar a análise.",
+                      "Upload a real photo or use the camera to start the analysis."
+                    )}
+                  </p>
+                </div>
+              )}
 
               {/* Scanning Overlay Effect when analyzing */}
               {isAnalyzing && (
@@ -417,64 +401,43 @@ export const ImageAnalyzerView: React.FC = () => {
 
             {/* Upload File or Capture Camera Input */}
             <div className="space-y-2">
-              <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+              <span className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
                 {l("Enviar Arquivo ou Tirar Foto com a Câmera:", "Upload File or Take a Photo with Camera:")}
-              </label>
+              </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={handleOpenCamera}
                   className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-2xl bg-[#00843D] hover:bg-[#006e33] text-white text-xs font-bold cursor-pointer transition-colors shadow-xs"
                 >
-                  <Camera className="w-4 h-4 text-amber-300" />
+                  <Camera className="w-4 h-4 text-amber-300" aria-hidden="true" />
                   <span>{l("Tirar Foto (Câmera)", "Take Photo (Camera)")}</span>
                 </button>
 
-                <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-2xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-bold cursor-pointer transition-colors border border-neutral-200 dark:border-neutral-700">
-                  <Upload className="w-4 h-4 text-[#00843D]" />
+                <label
+                  htmlFor="image-analyzer-file-input"
+                  className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-2xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-bold cursor-pointer transition-colors border border-neutral-200 dark:border-neutral-700 focus-within:ring-2 focus-within:ring-[#00843D]"
+                >
+                  <Upload className="w-4 h-4 text-[#00843D]" aria-hidden="true" />
                   <span>{l("Escolher Arquivo", "Choose File")}</span>
                   <input
+                    id="image-analyzer-file-input"
                     type="file"
                     accept="image/*"
                     onChange={handleFileUpload}
-                    className="hidden"
+                    className="sr-only"
                   />
                 </label>
               </div>
             </div>
 
-            {/* Sample Images Shortcuts */}
-            <div>
-              <label className="block text-[11px] font-bold text-neutral-500 mb-2">
-                {l("Ou escolha um exemplo pronto:", "Or choose a ready-made sample:")}
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {sampleImages.map((s) => (
-                  <button
-                    key={s.url}
-                    onClick={() => {
-                      setSelectedImage(s.url);
-                      setAnalysis(null);
-                      setDatabaseMatches([]);
-                    }}
-                    className={`p-2 rounded-xl border text-[10px] font-bold truncate transition-all text-center ${
-                      selectedImage === s.url
-                        ? "border-[#00843D] bg-[#00843D]/10 text-[#00843D] dark:text-green-400"
-                        : "border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/50 text-neutral-600 dark:text-neutral-400 hover:border-neutral-400"
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Custom Context Field */}
             <div>
-              <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+              <label htmlFor="image-analyzer-custom-context" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                 {l("Contexto Adicional (Opcional):", "Additional Context (Optional):")}
               </label>
               <input
+                id="image-analyzer-custom-context"
                 type="text"
                 value={customContext}
                 onChange={(e) => setCustomContext(e.target.value)}
@@ -482,7 +445,7 @@ export const ImageAnalyzerView: React.FC = () => {
                   "Ex: Encontrado perto dos armários do Bloco B...",
                   "e.g. Found near the Block B lockers..."
                 )}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-900 dark:text-white outline-none focus:ring-2 focus:ring-[#00843D]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-900 dark:text-white outline-none focus-visible:ring-2 focus-visible:ring-[#00843D]"
               />
             </div>
 
@@ -679,10 +642,11 @@ export const ImageAnalyzerView: React.FC = () => {
                     </p>
                     <div className="space-y-2">
                       {databaseMatches.map(({ item, score, reason }) => (
-                        <div
+                        <button
                           key={item.id}
+                          type="button"
                           onClick={() => setSelectedItemForDetail(item)}
-                          className="p-3.5 rounded-2xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 hover:border-[#00843D] cursor-pointer transition-all flex items-center justify-between gap-3 group"
+                          className="w-full text-left p-3.5 rounded-2xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 hover:border-[#00843D] cursor-pointer transition-all flex items-center justify-between gap-3 group focus-visible:ring-2 focus-visible:ring-[#00843D]"
                         >
                           <div className="flex items-center space-x-3 min-w-0">
                             <img
@@ -692,10 +656,10 @@ export const ImageAnalyzerView: React.FC = () => {
                             />
                             <div className="min-w-0">
                               <span
-                                className={`text-[9px] font-black uppercase px-2 py-0.5 rounded ${
+                                className={`text-[11px] font-black uppercase px-2 py-0.5 rounded ${
                                   item.type === "PERDIDO"
-                                    ? "bg-red-500/10 text-red-500"
-                                    : "bg-emerald-500/10 text-emerald-500"
+                                    ? "bg-red-500/10 text-red-700 dark:text-red-400"
+                                    : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                                 }`}
                               >
                                 {item.type === "PERDIDO" ? l("PERDIDO", "LOST") : l("ENCONTRADO", "FOUND")}
@@ -703,7 +667,7 @@ export const ImageAnalyzerView: React.FC = () => {
                               <h4 className="text-xs font-bold text-neutral-900 dark:text-white truncate mt-0.5">
                                 {item.title}
                               </h4>
-                              <p className="text-[11px] text-neutral-500 truncate">{reason}</p>
+                              <p className="text-xs text-neutral-600 dark:text-neutral-300 truncate">{reason}</p>
                             </div>
                           </div>
 
@@ -711,11 +675,11 @@ export const ImageAnalyzerView: React.FC = () => {
                             <span className="text-xs font-black text-[#00843D] dark:text-green-400 block">
                               {l(`${score}% Similar`, `${score}% Match`)}
                             </span>
-                            <span className="text-[10px] text-neutral-400 flex items-center justify-end gap-0.5 group-hover:text-[#00843D]">
+                            <span className="text-xs text-neutral-600 dark:text-neutral-300 flex items-center justify-end gap-0.5 group-hover:text-[#00843D]">
                               {l("Ver Detalhes", "View Details")} <ArrowRight className="w-3 h-3" />
                             </span>
                           </div>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   </div>

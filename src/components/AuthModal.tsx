@@ -36,6 +36,7 @@ import {
   normalizeAuthEmail,
 } from "../lib/adminUserProvisioning";
 import { auth } from "../lib/firebase";
+import { getSafeAvatarUrl } from "../lib/avatarUtils";
 import { sendPasswordResetEmail } from "firebase/auth";
 import {
   BrandLogo,
@@ -248,13 +249,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             : assignedRole === "ALUNO"
             ? "Estudante IFPR Campus Ivaiporã"
             : "Usuário Externo / Visitante"),
-        registrationNumber:
-          regMatricula.trim() ||
-          `2026${Math.floor(10000 + Math.random() * 90000)}`,
+        registrationNumber: regMatricula.trim(),
         phone: cleanPhone ? formatPhone(cleanPhone) : "",
-        avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(
-          trimmedName
-        )}`,
+        avatarUrl: getSafeAvatarUrl(undefined, trimmedName),
       });
       vibrateSuccess();
       onClose();
@@ -375,9 +372,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           </div>
 
           {/* Clean Tab Switcher */}
-          <div className="mt-4 grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/70">
+          <div
+            role="tablist"
+            aria-label={language === "en" ? "Authentication mode" : "Modo de autenticação"}
+            className="mt-4 grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/70"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === "login"}
               onClick={() => {
                 setMode("login");
                 setErrorMsg("");
@@ -394,6 +397,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === "register"}
               onClick={() => {
                 setMode("register");
                 setErrorMsg("");
@@ -795,6 +800,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                 </UIFieldGroup>
               </div>
 
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed bg-[#F8FAFC] dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl p-3">
+                {language === "en"
+                  ? "Your registration data is used solely for authentication, campus item custody notifications, and return receipts under LGPD. Read our "
+                  : "Seus dados cadastrais são utilizados exclusivamente para autenticação, avisos de custódia e comprovantes de devolução (LGPD). Consulte a "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    navigate("/politica-de-privacidade");
+                  }}
+                  className="font-semibold text-[#16845B] dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  {language === "en" ? "Privacy Policy" : "Política de Privacidade"}
+                </button>
+                {language === "en" ? " and " : " e os "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    navigate("/termos-de-uso");
+                  }}
+                  className="font-semibold text-[#16845B] dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  {language === "en" ? "Terms of Use" : "Termos de Uso"}
+                </button>
+                .
+              </p>
+
               <div className="pt-1">
                 <UIButton
                   type="submit"
@@ -850,7 +883,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           </div>
 
           {/* Quick Footer Links matching reference design */}
-          <div className="pt-1 flex items-center justify-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <div className="pt-1 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-500 dark:text-slate-400">
             <button
               type="button"
               onClick={() => {
@@ -887,6 +920,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                 {t("cancel")}
               </button>
             )}
+          </div>
+
+          <div className="text-center text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                navigate("/politica-de-privacidade");
+              }}
+              className="hover:text-[#16845B] dark:hover:text-emerald-400 underline cursor-pointer"
+            >
+              {language === "en" ? "Privacy Policy" : "Política de Privacidade"}
+            </button>
+            <span aria-hidden="true">•</span>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                navigate("/termos-de-uso");
+              }}
+              className="hover:text-[#16845B] dark:hover:text-emerald-400 underline cursor-pointer"
+            >
+              {language === "en" ? "Terms of Use" : "Termos de Uso"}
+            </button>
           </div>
         </div>
       </div>

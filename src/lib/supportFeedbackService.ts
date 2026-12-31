@@ -181,12 +181,10 @@ export async function submitSupportFeedback(
     const clientDiagnostics =
       payload.includeDiagnostics !== false
         ? {
-            userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "unknown",
             screen: typeof window !== "undefined" ? `${window.screen.width}x${window.screen.height}` : "unknown",
             online: typeof navigator !== "undefined" ? navigator.onLine : true,
             language: typeof navigator !== "undefined" ? navigator.language : "pt-BR",
-            currentPath:
-              typeof window !== "undefined" ? window.location.pathname + window.location.search : "/",
+            currentPath: typeof window !== "undefined" ? window.location.pathname : "/",
           }
         : undefined;
 
@@ -250,7 +248,6 @@ export async function submitSupportFeedback(
           timestamp: data?.timestamp || timestamp,
           authenticatedUser: authUser ? { uid: authUser.uid, email: authUser.email } : null,
           userRole: authUser ? payload.userRole : undefined,
-          userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
         });
 
         try {

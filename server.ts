@@ -17,6 +17,9 @@ import {
 import {
   executeSupportFeedback,
   FEEDBACK_TIMEOUTS,
+  maskEmailForDiscord,
+  maskSenderNameForDiscord,
+  minimizeSupportClientDiagnostics,
 } from "./api/support/send-feedback.js";
 import { buildFirebaseAdminEnvDiagnostic } from "./api/debug/env.js";
 import {
@@ -26,6 +29,39 @@ import {
   normalizeAuthEmail,
   validateAdminCreateUserInput,
 } from "./src/lib/adminUserProvisioning.js";
+import {
+  applyEndpointCorsPolicy,
+  classifyApiRouteCorsPolicy,
+  isKnownApiRoutePath,
+  normalizeApiRoutePath,
+} from "./api/_lib/corsPolicy.js";
+import {
+  hashTechnicalId,
+  redactEmailForLog,
+  redactLogMessage,
+  stripUrlQueryString,
+} from "./api/_lib/logRedaction.js";
+import {
+  buildDiscordItemWebhookPayload,
+  dispatchDiscordWebhookSafely,
+  resolveDiscordInstitutionalRegistrar,
+  sanitizeDiscordPublicText,
+} from "./api/_lib/discordPrivacy.js";
+import {
+  authorizeAndPrepareMatchDispatch,
+  createFirestoreMatchSecurityStore,
+} from "./api/_lib/matchNotificationSecurity.js";
+import {
+  checkDistributedAnalyticsRateLimit,
+  extractTransientClientIp,
+  persistSanitizedAnalyticsEvent,
+  validateAndSanitizeAnalyticsPayload,
+} from "./api/_lib/analyticsSecurity.js";
+import {
+  sanitizePublicContactInfo,
+  sanitizePublicItemProjection,
+  sanitizePublicRegisteredByName,
+} from "./src/lib/itemPrivacyUtils.js";
 
 // Safe loading of firebase config to prevent Node 22 ESM import assertion errors
 let firebaseAppConfig: any = {};
@@ -306,11 +342,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   express.urlencoded({ extended: true, limit: "10mb" })(req, res, next);
 });
 
-// Standard CORS & Security Headers Middleware
+// Endpoint-Classified CORS & Security Headers Middleware
 app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
   res.header("X-Content-Type-Options", "nosniff");
   res.header("Referrer-Policy", "strict-origin-when-cross-origin");
   res.header("X-XSS-Protection", "1; mode=block");
@@ -322,12 +355,36 @@ app.use((req, res, next) => {
 
   res.header(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self' https://apis.google.com https://*.firebaseapp.com https://*.googleapis.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://images.unsplash.com https://api.dicebear.com https://*.dicebear.com https://*.googleusercontent.com https://*.gstatic.com https://*.googleapis.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://*.githubusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://generativelanguage.googleapis.com https://images.unsplash.com https://*.google.com wss://*.firebaseio.com https://*.googleusercontent.com https://api.dicebear.com https://*.dicebear.com https://*.google-analytics.com https://*.analytics.google.com https://fonts.gstatic.com; frame-src 'self' https://*.firebaseapp.com https://*.google.com; frame-ancestors 'self' https://*.google.com https://*.google.dev https://*.run.app https://*.web.app https://*.firebaseapp.com; object-src 'none'; base-uri 'self'; form-action 'self';"
+    "default-src 'self'; script-src 'self' https://apis.google.com https://*.firebaseapp.com https://*.googleapis.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://images.unsplash.com https://*.googleusercontent.com https://*.gstatic.com https://*.googleapis.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://*.githubusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://generativelanguage.googleapis.com https://images.unsplash.com https://*.google.com wss://*.firebaseio.com https://*.googleusercontent.com https://*.google-analytics.com https://*.analytics.google.com https://fonts.gstatic.com; frame-src 'self' https://*.firebaseapp.com https://*.google.com; frame-ancestors 'self' https://*.google.com https://*.google.dev https://*.run.app https://*.web.app https://*.firebaseapp.com; object-src 'none'; base-uri 'self'; form-action 'self';"
   );
 
-  if (req.method === "OPTIONS") {
-    return res.sendStatus(200);
+  const requestPath = req.path || "/";
+  const isApiRoute = isKnownApiRoutePath(requestPath);
+
+  if (isApiRoute) {
+    const normalizedPath = normalizeApiRoutePath(requestPath);
+    const hasAuthHeader = Boolean(req.headers?.authorization || req.headers?.Authorization);
+    const policyClass = classifyApiRouteCorsPolicy(normalizedPath, req.method, hasAuthHeader);
+    const corsResult = applyEndpointCorsPolicy(req, res, {
+      policyClass,
+      methods: "GET, POST, PUT, DELETE, PATCH, OPTIONS",
+    });
+
+    if (!corsResult.allowed) {
+      return res.status(corsResult.statusCode || 403).json({
+        success: false,
+        error: corsResult.error || "Origem não autorizada.",
+        code: corsResult.code || "CORS_ORIGIN_FORBIDDEN",
+      });
+    }
+
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(204);
+    }
+  } else if (req.method === "OPTIONS") {
+    return res.sendStatus(204);
   }
+
   next();
 });
 
@@ -364,7 +421,7 @@ function getClientIp(req: Request): string {
 
 function createRateLimiter(maxRequests: number, windowMs: number, label: string) {
   return (req: Request, res: Response, next: NextFunction) => {
-    const identifier = req.authUser?.uid ? `user:${req.authUser.uid}` : `ip:${getClientIp(req)}`;
+    const identifier = req.authUser?.uid ? `user:${req.authUser.uid}` : hashTechnicalId(getClientIp(req), "ip");
     const key = `${label}:${identifier}`;
     const now = Date.now();
     const current = rateLimitStore.get(key);
@@ -450,11 +507,11 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
 
         if (!isRoot && configuredRootEmail && (decoded.email || "").toLowerCase() === configuredRootEmail.toLowerCase()) {
           if (rootAuthEval.rejectionReason === "ROOT_ADMIN_UID_NOT_CONFIGURED") {
-            console.warn(`[Security Alert] Root Admin candidate (${configuredRootEmail}) attempted authentication, but ROOT_ADMIN_UID is not configured on the server. Elevation denied (fail-closed).`);
+            console.warn(`[Security Alert] Root Admin candidate (${redactEmailForLog(configuredRootEmail)}) attempted authentication, but ROOT_ADMIN_UID is not configured on the server. Elevation denied (fail-closed).`);
           } else if (rootAuthEval.rejectionReason === "UID_NOT_MATCHING_PINNED_ROOT") {
-            console.warn(`[Security Alert] Root Admin candidate (${configuredRootEmail}) UID mismatch. Expected pinned UID, received ${decoded.uid}. Access denied.`);
+            console.warn(`[Security Alert] Root Admin candidate (${redactEmailForLog(configuredRootEmail)}) UID mismatch. Expected pinned UID, received ${hashTechnicalId(decoded.uid, "uid")}. Access denied.`);
           } else if (rootAuthEval.rejectionReason === "EMAIL_NOT_VERIFIED") {
-            console.warn(`[Security Alert] Root Admin candidate (${configuredRootEmail}) email is not verified by identity provider. Access denied.`);
+            console.warn(`[Security Alert] Root Admin candidate (${redactEmailForLog(configuredRootEmail)}) email is not verified by identity provider. Access denied.`);
           }
         }
         let isAdmin = false;
@@ -533,7 +590,7 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
       } catch (tokenVerifyErr: any) {
         // Token was provided in Authorization header but failed cryptographic signature verification
         // Strictly reject: do NOT authenticate, do NOT set req.authUser, and do NOT fall back to manual decoding
-        console.warn("[Auth Security Warning] verifyIdToken falhou na validação de assinatura criptográfica:", tokenVerifyErr?.message || tokenVerifyErr);
+        console.warn("[Auth Security Warning] verifyIdToken falhou na validação de assinatura criptográfica:", redactLogMessage(tokenVerifyErr?.message || tokenVerifyErr));
         req.authUser = undefined;
         return next();
       }
@@ -543,7 +600,7 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
       return next();
     }
   } catch (authErr) {
-    console.warn("[Auth Middleware Warning]:", authErr);
+    console.warn("[Auth Middleware Warning]:", redactLogMessage(authErr));
     req.authUser = undefined;
   }
 
@@ -1147,6 +1204,9 @@ export const PRIVATE_RETURN_ITEM_FIELDS = [
   "devolutionNotificationStatus",
   "devolutionNotifiedAt",
   "devolutionNotifiedBy",
+  "privateContactInfo",
+  "privateContactPhone",
+  "registeredByFullName",
 ] as const;
 
 export function buildPublicFieldDeletionMap(deleteMarker: any): Record<string, any> {
@@ -1160,34 +1220,24 @@ export function buildPublicFieldDeletionMap(deleteMarker: any): Record<string, a
 
 export function sanitizePublicItemDocument(rawItem: Record<string, any>): Record<string, any> {
   if (!rawItem || typeof rawItem !== "object") return {};
-  const clean: Record<string, any> = { ...rawItem };
-  for (const field of PRIVATE_RETURN_ITEM_FIELDS) {
-    delete clean[field];
+  const clean = sanitizePublicItemProjection(rawItem) as Record<string, any>;
+  delete clean.isOfflineQueued;
+  delete clean.syncedAt;
+  if (Array.isArray(rawItem.history)) {
+    const safeHistory = rawItem.history
+      .map((entry) => sanitizePublicHistoryEntry(entry))
+      .filter((entry): entry is Record<string, any> => Boolean(entry));
+    clean.history = safeHistory;
+  } else {
+    delete clean.history;
   }
-  const redactLogs = (logs: any[]) =>
-    logs.map((log) => {
-      if (!log || typeof log !== "object") return log;
-      const detailsStr = typeof log.details === "string" ? log.details : typeof log.description === "string" ? log.description : "";
-      if (
-        /devolu[cç][aã]o|assinatura|receptor|recebedor|comprovante|validador/i.test(String(log.action || "") + " " + detailsStr)
-      ) {
-        return {
-          id: log.id,
-          action: log.action?.includes("reaberta") ? "Devolução reaberta" : "Devolução institucional registrada",
-          actorRole: log.actorRole || log.userRole || "SERVIDOR",
-          timestamp: log.timestamp || log.date,
-          details: log.action?.includes("reaberta")
-            ? "Registro de devolução reaberto administrativamente."
-            : "Movimentação formal de devolução registrada no sistema.",
-        };
-      }
-      return log;
-    });
-  if (Array.isArray(clean.history)) {
-    clean.history = redactLogs(clean.history);
-  }
-  if (Array.isArray(clean.historyLogs)) {
-    clean.historyLogs = redactLogs(clean.historyLogs);
+  if (Array.isArray(rawItem.historyLogs)) {
+    const safeHistoryLogs = rawItem.historyLogs
+      .map((entry) => sanitizePublicHistoryEntry(entry))
+      .filter((entry): entry is Record<string, any> => Boolean(entry));
+    clean.historyLogs = safeHistoryLogs;
+  } else {
+    delete clean.historyLogs;
   }
   return clean;
 }
@@ -1233,7 +1283,7 @@ const SENSITIVE_PUBLIC_TEXT_REGEX =
   /devolu[cç][aã]o|devolvido|restitu[ií]do|assinatura|recebedor|receptor|comprovante|validador|valida[cç][aã]o|\bcpf\b|\brg\b|siape|matr[ií]cula|secretVerification|contactInfo|\bcontato\b|whatsapp|telefone|celular/i;
 const EMAIL_TEXT_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
 const PHONE_TEXT_REGEX =
-  /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,3}\)\s*|\b\d{2}[\s.-]?)(?:9\s*)?\d{4,5}[\s.-]?\d{4}\b/;
+  /(?:\+?55[\s().-]*)?(?:\(?[1-9]\d\)?[\s.-]*)(?:9\d{4}[\s.-]?\d{4}|[2-9]\d{3}[\s.-]+\d{4})|(?:^|[^\d])(?:[1-9]\d9\d{8}|[1-9]\d[2-9]\d{7}|[2-9]\d{3}[\s.-]\d{4}|9\d{4}[\s.-]?\d{4})(?=$|[^\d])/;
 const CPF_TEXT_REGEX = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/;
 const RG_TEXT_REGEX = /\b(?:rg[:\s#-]*[\d.xX-]{5,14}|\d{1,2}\.\d{3}\.\d{3}-[\dXx])\b/i;
 
@@ -1472,7 +1522,7 @@ export async function validateStaffOrAdminAccess(
   try {
     const userDoc = await adminDb.collection("users").doc(authUser.uid).get();
     if (!userDoc || !userDoc.exists) {
-      console.warn(`[Auth RBAC Security] Documento de perfil /users/${authUser.uid} inexistente no Firestore. Operação negada.`);
+      console.warn(`[Auth RBAC Security] Documento de perfil ${hashTechnicalId(authUser.uid, "uid")} inexistente no Firestore. Operação negada.`);
       return {
         authorized: false,
         statusCode: 403,
@@ -1484,7 +1534,7 @@ export async function validateStaffOrAdminAccess(
 
     // 1. Strict standing check with full Firestore Rules parity (isUserBlockedOrInactive)
     if (isUserBlockedOrInactive(udata)) {
-      console.warn(`[Auth RBAC Security] Usuário ${authUser.uid} com status bloqueado ou incompatível ('${String(udata.status)}', active=${udata.active}). Operação negada.`);
+      console.warn(`[Auth RBAC Security] Usuário ${hashTechnicalId(authUser.uid, "uid")} com status bloqueado ou incompatível ('${String(udata.status)}', active=${udata.active}). Operação negada.`);
       return {
         authorized: false,
         statusCode: 403,
@@ -1502,7 +1552,7 @@ export async function validateStaffOrAdminAccess(
     );
 
     if (!isEmailVerified) {
-      console.warn(`[Auth RBAC Security] Usuário ${authUser.uid} com e-mail institucional não verificado pelo provedor de identidade. Operação negada.`);
+      console.warn(`[Auth RBAC Security] Usuário ${hashTechnicalId(authUser.uid, "uid")} com e-mail institucional não verificado pelo provedor de identidade. Operação negada.`);
       return {
         authorized: false,
         statusCode: 403,
@@ -1620,7 +1670,7 @@ export async function validateDevolutionNotificationAccess(
     if (!isUserAdmin) {
       const issuerUid = itemData.returnedByUserId;
       if (!issuerUid || issuerUid !== callerUid) {
-        console.warn(`[Devolution Notification Blocked] Servidor ${callerUid} tentou disparar notificação de devolução realizada por outro servidor (${issuerUid || "AUSENTE"}).`);
+        console.warn(`[Devolution Notification Blocked] Servidor ${hashTechnicalId(callerUid, "uid")} tentou disparar notificação de devolução realizada por outro servidor (${issuerUid ? hashTechnicalId(issuerUid, "uid") : "AUSENTE"}).`);
         return {
           authorized: false,
           statusCode: 403,
@@ -1713,10 +1763,20 @@ export interface AIAuditRecord {
 const aiAuditLogs: AIAuditRecord[] = [];
 
 function logAIAudit(entry: Omit<AIAuditRecord, "id" | "timestamp">): AIAuditRecord {
+  const sanitizedDetails = entry.details
+    ? {
+        ...entry.details,
+        ...(typeof entry.details.ip === "string"
+          ? { ip: hashTechnicalId(entry.details.ip, "ip") }
+          : {}),
+      }
+    : undefined;
   const record: AIAuditRecord = {
     id: `audit_ai_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
     timestamp: new Date().toISOString(),
     ...entry,
+    ...(typeof entry.ip === "string" ? { ip: hashTechnicalId(entry.ip, "ip") } : {}),
+    ...(sanitizedDetails ? { details: sanitizedDetails } : {}),
   };
 
   aiAuditLogs.unshift(record);
@@ -1727,7 +1787,9 @@ function logAIAudit(entry: Omit<AIAuditRecord, "id" | "timestamp">): AIAuditReco
   const counterKey = `ai_audit:${entry.action}:${entry.status}`;
   eventCounters[counterKey] = (eventCounters[counterKey] || 0) + 1;
 
-  console.log(`[AI AUDIT LOG] [${record.status}] UID: ${record.userId} (${record.userEmail || "none"}) | Endpoint: ${record.endpoint} | Action: ${record.action} | Model: ${record.modelUsed || "none"}`);
+  console.log(
+    `[AI AUDIT LOG] [${record.status}] Actor: ${hashTechnicalId(record.userId, "uid")} (${redactEmailForLog(record.userEmail)}) | Endpoint: ${record.endpoint} | Action: ${record.action} | Model: ${record.modelUsed || "none"}`
+  );
   return record;
 }
 
@@ -1883,7 +1945,7 @@ app.get(["/api/system/config", "/system/config"], (req: Request, res: Response) 
     console.error("[System Config Error] Falha ao ler configuração do sistema:", {
       message: err?.message || String(err),
       stack: err?.stack,
-      ip: getClientIp(req),
+      ip: hashTechnicalId(getClientIp(req), "ip"),
       timestamp: new Date().toISOString(),
     });
     return res.status(200).json({
@@ -1917,7 +1979,7 @@ app.post(
 
     // 1. Validate Identity Binding: non-admins can only compensate their own account
     if (requestedUid && requestedUid !== callerUid && !req.authUser?.isAdmin) {
-      console.warn(`[Compensation Rejected] Solicitante (${callerUid}) tentou compensar conta alheia (${requestedUid}). Acesso negado.`);
+      console.warn(`[Compensation Rejected] Solicitante (${hashTechnicalId(callerUid, "uid")}) tentou compensar conta alheia (${hashTechnicalId(requestedUid, "uid")}). Acesso negado.`);
       return res.status(403).json({
         success: false,
         error: "Acesso negado: Você só pode solicitar a compensação de sua própria conta recém-criada.",
@@ -1955,7 +2017,7 @@ app.post(
       const elapsedMs = now - creationTime;
 
       if (elapsedMs > 3 * 60 * 1000) {
-        console.warn(`[Compensation Rejected] Tentativa de compensação em conta antiga (${targetUid}, criada há ${Math.round(elapsedMs / 1000)}s). Abortando.`);
+        console.warn(`[Compensation Rejected] Tentativa de compensação em conta antiga (${hashTechnicalId(targetUid, "uid")}, criada há ${Math.round(elapsedMs / 1000)}s). Abortando.`);
         return res.status(403).json({
           success: false,
           error: "Compensação permitida apenas para cadastros recém-criados.",
@@ -1975,7 +2037,7 @@ app.post(
       // 5. Verify absence of document in Firestore /users/{targetUid}
       const docSnap = await adminFirestore.collection("users").doc(targetUid).get();
       if (docSnap.exists) {
-        console.warn(`[Compensation Rejected] Documento Firestore /users/${targetUid} já existe. Não compensar.`);
+        console.warn(`[Compensation Rejected] Documento Firestore ${hashTechnicalId(targetUid, "uid")} já existe. Não compensar.`);
         return res.status(409).json({
           success: false,
           error: "Usuário já possui documento no Firestore.",
@@ -1985,14 +2047,19 @@ app.post(
 
       // 6. Delete the orphaned newly created account
       await adminAuth.deleteUser(targetUid);
-      console.log(`[Compensation Success] Conta órfã recém-criada ${targetUid} (${email || userRecord.email}) removida do Firebase Auth com sucesso.`);
+      console.log(
+        `[Compensation Success] Conta órfã recém-criada ${hashTechnicalId(targetUid, "uid")} removida do Firebase Auth com sucesso.`
+      );
 
       return res.json({
         success: true,
         message: "Compensação realizada com sucesso.",
       });
     } catch (err: any) {
-      console.error(`[Compensation Error] Falha ao compensar conta ${targetUid}:`, err?.message || err);
+      console.error(
+        `[Compensation Error] Falha ao compensar conta ${hashTechnicalId(targetUid, "uid")}:`,
+        redactLogMessage(err?.message || err)
+      );
       const isProd = process.env.NODE_ENV === "production";
       return res.status(500).json({
         success: false,
@@ -2137,7 +2204,7 @@ app.post(["/api/system/config", "/system/config"], requireAuth, requireAdmin, (r
       console.warn("[System Config POST Warning] Corpo da requisição ausente ou inválido:", {
         body: req.body,
         user: req.authUser?.email || req.authUser?.uid,
-        ip: getClientIp(req),
+        ip: hashTechnicalId(getClientIp(req), "ip"),
       });
       return res.status(400).json({
         success: false,
@@ -2168,7 +2235,7 @@ app.post(["/api/system/config", "/system/config"], requireAuth, requireAdmin, (r
       message: err?.message || String(err),
       stack: err?.stack,
       user: req.authUser?.email || req.authUser?.uid,
-      ip: getClientIp(req),
+      ip: hashTechnicalId(getClientIp(req), "ip"),
       timestamp: new Date().toISOString(),
     });
     return res.status(500).json({
@@ -2219,7 +2286,7 @@ app.post(["/api/admin/master-wipe", "/admin/master-wipe"], requireAuth, requireA
         details: `Master Wipe executado com sucesso no servidor pelo Admin ${adminEmail}. Coleções excluídas: ${JSON.stringify(deletedCounts)}`,
         status: "SUCCESS",
         timestamp: new Date().toISOString(),
-        ip: getClientIp(req),
+        ip: hashTechnicalId(getClientIp(req), "ip"),
       });
 
       await firestore.collection("audit_logs").add({
@@ -2318,7 +2385,7 @@ app.post(["/api/admin/delete-user", "/admin/delete-user"], requireAuth, requireA
 
     // Security constraint: Administrator cannot delete their own account
     if (cleanTargetId === adminUid) {
-      console.warn(`[Admin Delete User] [STAGE: TARGET_UID_VALIDATED] Tentativa de autoexclusão bloqueada para: ${cleanTargetId}`);
+      console.warn(`[Admin Delete User] [STAGE: TARGET_UID_VALIDATED] Tentativa de autoexclusão bloqueada para: ${hashTechnicalId(cleanTargetId, "uid")}`);
       return res.status(403).json({
         success: false,
         error: "Operação não permitida: um administrador não pode excluir a própria conta.",
@@ -2327,7 +2394,7 @@ app.post(["/api/admin/delete-user", "/admin/delete-user"], requireAuth, requireA
       });
     }
 
-    console.log(`[Admin Delete User] [STAGE: TARGET_UID_VALIDATED] Target UID validado com sucesso: ${cleanTargetId}`);
+    console.log(`[Admin Delete User] [STAGE: TARGET_UID_VALIDATED] Target validado com sucesso: ${hashTechnicalId(cleanTargetId, "uid")}`);
 
     // ----------------------------------------------------
     // STAGE 8 & 9: FIREBASE_ADMIN_INIT_START & FIREBASE_ADMIN_INIT_OK
@@ -2365,12 +2432,12 @@ app.post(["/api/admin/delete-user", "/admin/delete-user"], requireAuth, requireA
           targetName = uData?.name || "";
           targetRole = uData?.role || "ALUNO";
           targetStatus = uData?.status || "active";
-          console.log(`[Admin Delete User] Dados no Firestore: ${targetEmail} (${targetName}), Papel: ${targetRole}`);
+          console.log(`[Admin Delete User] Dados no Firestore: ${redactEmailForLog(targetEmail)}, Papel: ${targetRole}`);
         } else {
-          console.log(`[Admin Delete User] Documento /users/${cleanTargetId} não encontrado no Firestore.`);
+          console.log(`[Admin Delete User] Documento de perfil (${hashTechnicalId(cleanTargetId, "uid")}) não encontrado no Firestore.`);
         }
       } catch (fReadErr: any) {
-        console.warn("[Admin Delete User Warning] Falha ao ler Firestore:", fReadErr?.message);
+        console.warn("[Admin Delete User Warning] Falha ao ler Firestore:", redactLogMessage(fReadErr?.message));
       }
     }
 
@@ -2381,12 +2448,12 @@ app.post(["/api/admin/delete-user", "/admin/delete-user"], requireAuth, requireA
       authUserExists = true;
       if (!targetEmail) targetEmail = fbUser.email || "";
       if (!targetName) targetName = fbUser.displayName || targetEmail.split("@")[0] || cleanTargetId;
-      console.log(`[Admin Delete User] Usuário localizado no Firebase Auth: ${cleanTargetId} (${targetEmail})`);
+      console.log(`[Admin Delete User] Usuário localizado no Firebase Auth: ${hashTechnicalId(cleanTargetId, "uid")} (${redactEmailForLog(targetEmail)})`);
     } catch (getUserErr: any) {
       if (getUserErr?.code === "auth/user-not-found") {
-        console.warn(`[Admin Delete User] Usuário ${cleanTargetId} não encontrado no Firebase Auth (ou já removido). Continuando limpeza no Firestore.`);
+        console.warn(`[Admin Delete User] Usuário ${hashTechnicalId(cleanTargetId, "uid")} não encontrado no Firebase Auth (ou já removido). Continuando limpeza no Firestore.`);
       } else {
-        console.warn("[Admin Delete User Warning] Erro na consulta do Firebase Auth:", getUserErr?.message);
+        console.warn("[Admin Delete User Warning] Erro na consulta do Firebase Auth:", redactLogMessage(getUserErr?.message));
       }
     }
 
@@ -2399,7 +2466,7 @@ app.post(["/api/admin/delete-user", "/admin/delete-user"], requireAuth, requireA
     let authErrorDetail: string | null = null;
 
     if (authUserExists) {
-      console.log(`[Admin Delete User] [STAGE: AUTH_DELETE_START] Excluindo UID ${cleanTargetId} do Firebase Auth...`);
+      console.log(`[Admin Delete User] [STAGE: AUTH_DELETE_START] Excluindo ${hashTechnicalId(cleanTargetId, "uid")} do Firebase Auth...`);
       try {
         await adminAuth.deleteUser(cleanTargetId);
         authDeleted = true;
@@ -2407,15 +2474,14 @@ app.post(["/api/admin/delete-user", "/admin/delete-user"], requireAuth, requireA
         authErrorCode = authDelErr?.code || "auth/unknown";
         authErrorDetail = authDelErr?.message || String(authDelErr);
         if (authDelErr?.code === "auth/user-not-found") {
-          console.log(`[Admin Delete User] Usuário ${cleanTargetId} já não constava no Firebase Auth.`);
+          console.log(`[Admin Delete User] Usuário ${hashTechnicalId(cleanTargetId, "uid")} já não constava no Firebase Auth.`);
           authDeleted = true;
         } else {
           console.error(`[Admin Delete User Error] [STAGE: AUTH_DELETE_START]:`, {
             code: authErrorCode,
-            message: authErrorDetail,
-            adminUid,
-            adminEmail,
-            targetUserId: cleanTargetId,
+            message: redactLogMessage(authErrorDetail),
+            adminRef: hashTechnicalId(adminUid, "admin"),
+            targetRef: hashTechnicalId(cleanTargetId, "uid"),
           });
           return res.status(500).json({
             error: "Não foi possível excluir a conta no Firebase Authentication.",
@@ -2432,25 +2498,25 @@ app.post(["/api/admin/delete-user", "/admin/delete-user"], requireAuth, requireA
     // STAGE 11: AUTH_DELETE_OK
     // ----------------------------------------------------
     currentStage = "AUTH_DELETE_OK";
-    console.log(`[Admin Delete User] [STAGE: AUTH_DELETE_OK] Usuário ${cleanTargetId} excluído do Firebase Auth.`);
+    console.log(`[Admin Delete User] [STAGE: AUTH_DELETE_OK] Usuário ${hashTechnicalId(cleanTargetId, "uid")} excluído do Firebase Auth.`);
 
     // ----------------------------------------------------
     // STAGE 12: FIRESTORE_CLEANUP_START
     // ----------------------------------------------------
     currentStage = "FIRESTORE_CLEANUP_START";
-    console.log(`[Admin Delete User] [STAGE: FIRESTORE_CLEANUP_START] Removendo documento /users/${cleanTargetId}...`);
+    console.log(`[Admin Delete User] [STAGE: FIRESTORE_CLEANUP_START] Removendo documento ${hashTechnicalId(cleanTargetId, "uid")}...`);
 
     let firestoreDeleted = false;
     if (adminFirestore) {
       try {
         await adminFirestore.collection("users").doc(cleanTargetId).delete();
         firestoreDeleted = true;
-        console.log(`[Admin Delete User] Documento /users/${cleanTargetId} removido do Firestore.`);
+        console.log(`[Admin Delete User] Documento ${hashTechnicalId(cleanTargetId, "uid")} removido do Firestore.`);
       } catch (fsErr: any) {
         console.error(`[Admin Delete User Error] [STAGE: FIRESTORE_CLEANUP_START]:`, {
           code: fsErr?.code,
-          message: fsErr?.message,
-          targetUserId: cleanTargetId,
+          message: redactLogMessage(fsErr?.message),
+          targetRef: hashTechnicalId(cleanTargetId, "uid"),
         });
       }
 
@@ -2614,7 +2680,7 @@ app.post(["/api/admin/delete-user", "/admin/delete-user"], requireAuth, requireA
     // STAGE 16: DELETE_USER_SUCCESS
     // ----------------------------------------------------
     currentStage = "DELETE_USER_SUCCESS";
-    console.log(`[Admin Delete User] [STAGE: DELETE_USER_SUCCESS] Operação finalizada com sucesso para ${cleanTargetId}.`);
+    console.log(`[Admin Delete User] [STAGE: DELETE_USER_SUCCESS] Operação finalizada com sucesso para ${hashTechnicalId(cleanTargetId, "uid")}.`);
 
     return res.status(200).json({
       success: true,
@@ -2868,11 +2934,11 @@ app.post("/api/admin/assign-role", generalRateLimiter, requireAuth, requireAdmin
         }
       } catch (claimErr: any) {
         claimsSynced = false;
-        console.warn("[Admin Assign Role Warning] Não foi possível definir custom claims:", claimErr?.message);
+        console.warn("[Admin Assign Role Warning] Não foi possível definir custom claims:", redactLogMessage(claimErr?.message));
       }
     }
 
-    console.log(`[Admin Role Assignment] Sucesso Transacional: UID=${cleanTargetUid}, Role=${txResult.cleanRole}, ClaimsSynced=${claimsSynced}`);
+    console.log(`[Admin Role Assignment] Sucesso Transacional: ${hashTechnicalId(cleanTargetUid, "uid")}, Role=${txResult.cleanRole}, ClaimsSynced=${claimsSynced}`);
 
     return res.status(200).json({
       success: true,
@@ -4356,84 +4422,77 @@ app.get(["/api/health", "/health"], (_req, res) => {
   }
 });
 
-// Analytics Tracking Endpoint (Google Analytics + Firebase Backend Receiver)
-app.post(["/api/analytics/track", "/analytics/track"], generalRateLimiter, (req: Request, res: Response) => {
+// Analytics Tracking Endpoint (Privacy-Preserving & Anti-Flooding)
+app.post(["/api/analytics/track", "/analytics/track"], async (req: Request, res: Response) => {
   try {
-    if (!req.body || typeof req.body !== "object") {
-      console.warn("[Analytics Track Warning] Payload inválido recebido em /api/analytics/track", {
-        body: req.body,
-        ip: getClientIp(req),
+    const adminDb = getAdminFirestore();
+    const rateLimit = await checkDistributedAnalyticsRateLimit({
+      transientClientIp: extractTransientClientIp(req),
+      firestore: adminDb,
+    });
+
+    if (!rateLimit.allowed) {
+      res.setHeader("Retry-After", String(rateLimit.retryAfterSeconds));
+      return res.status(429).json({
+        success: false,
+        code: "ANALYTICS_RATE_LIMITED",
+        error: "Limite temporário de envio de telemetria atingido. Aguarde antes de tentar novamente.",
       });
-      return res.status(400).json({ success: false, error: "Payload JSON inválido." });
     }
 
-    const { eventName, params, timestamp, url } = req.body;
-    if (!eventName || typeof eventName !== "string" || eventName.trim().length === 0 || eventName.length > 100) {
-      console.warn("[Analytics Track Warning] Nome do evento inválido ou ausente:", {
-        eventName,
-        ip: getClientIp(req),
+    const validation = validateAndSanitizeAnalyticsPayload(
+      req.body,
+      typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined
+    );
+
+    if (!("event" in validation)) {
+      return res.status(validation.statusCode).json({
+        success: false,
+        code: validation.code,
+        error: validation.error,
       });
-      return res.status(400).json({ success: false, error: "Nome do evento ('eventName') inválido ou ausente." });
     }
 
-    const sanitizedEventName = eventName.trim().replace(/[^a-zA-Z0-9_-]/g, "");
-    if (!sanitizedEventName) {
-      return res.status(400).json({ success: false, error: "Nome do evento contém apenas caracteres inválidos." });
-    }
+    const sanitizedEvent = validation.event;
 
-    const safeParams: Record<string, string | number | boolean> = {};
-    if (params && typeof params === "object" && !Array.isArray(params)) {
-      let paramCount = 0;
-      for (const [k, v] of Object.entries(params as Record<string, unknown>)) {
-        if (paramCount >= 20) break;
-        const cleanKey = k.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 64);
-        if (!cleanKey || cleanKey === "__proto__" || cleanKey === "constructor" || cleanKey === "prototype") continue;
-        if (typeof v === "string") {
-          safeParams[cleanKey] = v.slice(0, 200);
-          paramCount++;
-        } else if (typeof v === "number" && Number.isFinite(v)) {
-          safeParams[cleanKey] = v;
-          paramCount++;
-        } else if (typeof v === "boolean") {
-          safeParams[cleanKey] = v;
-          paramCount++;
-        }
-      }
-    }
-    const safeTimestamp =
-      timestamp && typeof timestamp === "string" && !isNaN(Date.parse(timestamp))
-        ? timestamp
-        : new Date().toISOString();
-    const safeUrl = typeof url === "string" ? url.substring(0, 300) : "";
-
-    const eventRecord = {
-      eventName: sanitizedEventName,
-      params: safeParams,
-      timestamp: safeTimestamp,
-      url: safeUrl,
-      ip: getClientIp(req),
-      userId: req.authUser?.uid || "ANONYMOUS",
-      userEmail: req.authUser?.email,
-    };
-
-    analyticsEvents.unshift(eventRecord);
+    analyticsEvents.unshift(sanitizedEvent);
     if (analyticsEvents.length > 500) {
       analyticsEvents.pop();
     }
 
-    eventCounters[sanitizedEventName] = (eventCounters[sanitizedEventName] || 0) + 1;
+    eventCounters[sanitizedEvent.eventName] = (eventCounters[sanitizedEvent.eventName] || 0) + 1;
 
-    return res.status(200).json({ success: true, logged: eventRecord });
-  } catch (err: any) {
-    console.error("[Analytics Track Error] Falha ao processar telemetria:", {
-      message: err?.message || String(err),
-      stack: err?.stack,
-      ip: getClientIp(req),
-      timestamp: new Date().toISOString(),
-    });
+    // Persist strictly minimized event to Firestore analytics_events (single source of truth shared with api/analytics/track.ts)
+    let persisted = false;
+    if (adminDb) {
+      try {
+        const persistResult = await persistSanitizedAnalyticsEvent(adminDb, sanitizedEvent);
+        persisted = persistResult.persisted;
+      } catch (fsErr: any) {
+        console.warn("[Analytics Track] Aviso ao persistir evento em analytics_events:", {
+          message: redactLogMessage(fsErr?.message || fsErr),
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+
     return res.status(200).json({
       success: true,
-      warning: "Telemetria processada em modo fallback de segurança.",
+      eventName: sanitizedEvent.eventName,
+      path: sanitizedEvent.path,
+      deviceCategory: sanitizedEvent.deviceCategory,
+      timestamp: sanitizedEvent.timestamp,
+      persisted,
+    });
+  } catch (err: any) {
+    console.error("[Analytics Track Error] Falha ao processar telemetria:", {
+      message: redactLogMessage(err?.message || err),
+      timestamp: new Date().toISOString(),
+    });
+    return res.status(500).json({
+      success: false,
+      code: "ANALYTICS_INTERNAL_ERROR",
+      error: "Erro interno ao registrar telemetria.",
     });
   }
 });
@@ -4453,7 +4512,6 @@ app.get(["/api/analytics/metrics", "/analytics/metrics"], async (req: Request, r
       serverTimestamp: new Date().toISOString(),
       environment: {
         isVercel: Boolean(process.env.VERCEL),
-        nodeVersion: process.version,
       },
     };
 
@@ -4477,14 +4535,55 @@ app.get(["/api/analytics/metrics", "/analytics/metrics"], async (req: Request, r
         });
       }
 
-      // Authenticated Admin Response
+      // Authenticated Admin Response (prefers persisted Firestore analytics_events when available)
+      let adminTotalAnalyticsEvents = Array.isArray(analyticsEvents) ? analyticsEvents.length : 0;
+      let adminEventCounters: Record<string, number> =
+        eventCounters && typeof eventCounters === "object" ? { ...eventCounters } : {};
+      let adminRecentEvents: any[] = Array.isArray(analyticsEvents) ? analyticsEvents.slice(0, 50) : [];
+
+      const adminDb = getAdminFirestore();
+      if (adminDb && typeof adminDb.collection === "function") {
+        try {
+          const evtSnap = await adminDb
+            .collection("analytics_events")
+            .orderBy("timestamp", "desc")
+            .limit(50)
+            .get();
+          const persistedEvents: any[] = [];
+          const persistedCounters: Record<string, number> = {};
+          evtSnap.forEach((docSnap: any) => {
+            const evData = docSnap.data();
+            if (evData) {
+              persistedEvents.push(evData);
+              if (evData.eventName) {
+                persistedCounters[evData.eventName] = (persistedCounters[evData.eventName] || 0) + 1;
+              }
+            }
+          });
+          if (persistedEvents.length > 0) {
+            adminTotalAnalyticsEvents = persistedEvents.length;
+            adminEventCounters = persistedCounters;
+            adminRecentEvents = persistedEvents;
+          }
+        } catch (evtErr: any) {
+          console.warn("[Analytics Metrics] Aviso ao ler analytics_events do Firestore:", {
+            message: redactLogMessage(evtErr?.message || evtErr),
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+
       return res.status(200).json({
         ...basePublicMetrics,
         scope: "ADMIN",
-        totalAnalyticsEvents: Array.isArray(analyticsEvents) ? analyticsEvents.length : 0,
+        environment: {
+          isVercel: Boolean(process.env.VERCEL),
+          nodeVersion: process.version,
+        },
+        totalAnalyticsEvents: adminTotalAnalyticsEvents,
         totalAIAuditRecords: Array.isArray(aiAuditLogs) ? aiAuditLogs.length : 0,
-        eventCounters: eventCounters && typeof eventCounters === "object" ? eventCounters : {},
-        recentEvents: Array.isArray(analyticsEvents) ? analyticsEvents.slice(0, 50) : [],
+        eventCounters: adminEventCounters,
+        recentEvents: adminRecentEvents,
         recentAIAudits: Array.isArray(aiAuditLogs) ? aiAuditLogs.slice(0, 20) : [],
       });
     }
@@ -4493,15 +4592,12 @@ app.get(["/api/analytics/metrics", "/analytics/metrics"], async (req: Request, r
     return res.status(200).json(basePublicMetrics);
   } catch (err: any) {
     console.error("[Analytics Metrics Error] Falha ao compilar métricas do sistema:", {
-      message: err?.message || String(err),
-      stack: err?.stack,
-      ip: getClientIp(req),
+      message: redactLogMessage(err?.message || err),
       timestamp: new Date().toISOString(),
     });
     return res.status(500).json({
       success: false,
       error: "Erro ao gerar métricas do sistema.",
-      details: process.env.NODE_ENV !== "production" ? err?.message : undefined,
     });
   }
 });
@@ -5219,104 +5315,144 @@ Calcule uma pontuação de similaridade de 0 a 100 para cada um. Retorne apenas 
   }
 });
 
-// Firebase Cloud Messaging Push Notification Dispatch Endpoint
+// Firebase Cloud Messaging Push Notification Dispatch Endpoint (Server-Authoritative)
 app.post(["/api/fcm/send-match-alert", "/fcm/send-match-alert"], requireAuth, generalRateLimiter, async (req, res) => {
   const userId = req.authUser!.uid;
-  const userEmail = req.authUser?.email;
-  const userRole = req.authUser?.role;
+  const userEmail = req.authUser?.email || "";
 
   try {
-    const { targetUserId, matchScore, newRegisteredItem, userLostItem, matchedFeatures } = req.body;
-
-    if (!targetUserId || !newRegisteredItem || !userLostItem) {
-      return res.status(400).json({ error: "Parâmetros incompletos para envio do alerta push FCM." });
+    const adminDb = getAdminFirestore();
+    if (!adminDb) {
+      return res.status(503).json({
+        success: false,
+        code: "FIRESTORE_UNAVAILABLE",
+        error: "Serviço de banco de dados indisponível para validar correspondência.",
+      });
     }
 
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    // Accept only item IDs (supporting legacy nested object IDs without trusting any other fields)
+    const normalizedIdsBody = {
+      newItemId:
+        typeof body.newItemId === "string"
+          ? body.newItemId
+          : typeof body.newRegisteredItem?.id === "string"
+            ? body.newRegisteredItem.id
+            : "",
+      counterpartItemId:
+        typeof body.counterpartItemId === "string"
+          ? body.counterpartItemId
+          : typeof body.userLostItem?.id === "string"
+            ? body.userLostItem.id
+            : "",
+    };
+
+    const store = createFirestoreMatchSecurityStore(adminDb, getAdminAuth());
+    const validation = await authorizeAndPrepareMatchDispatch({
+      channel: "fcm",
+      caller: {
+        uid: userId,
+        email: userEmail,
+        emailVerified: req.authUser?.email_verified === true,
+      },
+      body: normalizedIdsBody,
+      store,
+    });
+
+    if (!("recipientUid" in validation)) {
+      return res.status(validation.statusCode).json({
+        success: false,
+        code: validation.code,
+        error: validation.error,
+      });
+    }
+
+    // Build payload EXCLUSIVELY from authoritative Firestore records
     const payload = {
-      title: `🔍 Objeto Similar Encontrado (${matchScore || 85}%)`,
-      body: `Um(a) "${newRegisteredItem.title}" com alta similaridade com seu relato "${userLostItem.title}" foi registrado no IFPR Campus Ivaiporã (${newRegisteredItem.location}).`,
+      title: `🔍 Objeto Similar Encontrado (${validation.similarityScore}%)`,
+      body: `Um(a) "${validation.newItem.title}" com ${validation.similarityScore}% de compatibilidade com seu relato "${validation.counterpartItem.title}" foi registrado no IFPR Campus Ivaiporã (${validation.newItem.location}).`,
       data: {
-        url: `/?item=${newRegisteredItem.id}`,
-        itemId: newRegisteredItem.id,
-        matchScore: String(matchScore || 85),
+        url: `/?item=${encodeURIComponent(validation.newItem.id)}`,
+        itemId: validation.newItem.id,
+        matchScore: String(validation.similarityScore),
       },
     };
 
-    // Securely persist counterpart notification directly via Admin Firestore
-    const adminDb = getAdminFirestore();
-    if (adminDb && targetUserId) {
-      try {
-        const notifId = `notif-match-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-        await adminDb.collection("notifications").doc(notifId).set({
-          id: notifId,
-          userId: targetUserId,
-          title: payload.title,
-          message: payload.body,
-          timestamp: new Date().toISOString(),
-          read: false,
-          type: "MATCH",
-          relatedItemId: newRegisteredItem.id,
-          isGlobal: false,
-        });
-      } catch (firestoreErr) {
-        console.error("Erro ao salvar notificação de correspondência no Firestore:", firestoreErr);
-      }
-    }
+    const notifId = `notif-match-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    await adminDb.collection("notifications").doc(notifId).set({
+      id: notifId,
+      userId: validation.recipientUid,
+      title: payload.title,
+      message: payload.body,
+      timestamp: new Date().toISOString(),
+      read: false,
+      type: "MATCH",
+      relatedItemId: validation.newItem.id,
+      isGlobal: false,
+    });
 
-    // Also dispatch email notification to the target user if their account/email exists
-    if (adminDb && targetUserId) {
-      try {
-        let recipientEmail = "";
-        let recipientName = "";
-        const userDoc = await adminDb.collection("users").doc(targetUserId).get();
-        if (userDoc.exists) {
-          const udata = userDoc.data();
-          recipientEmail = udata?.email || "";
-          recipientName = udata?.name || "";
-        }
-
-        if (recipientEmail) {
-          sendMatchNotificationEmail({
-            recipientEmail,
-            recipientName,
-            matchScore: matchScore || 85,
-            newRegisteredItem,
-            counterpartItem: userLostItem,
-            matchedFeatures,
-            reason: `Identificado pelo sistema inteligente de correspondência do IFPR com ${matchScore || 85}% de similaridade.`,
-          }).catch((mailErr) => console.error("Erro no envio assíncrono de e-mail de match:", mailErr));
-        }
-      } catch (userLookupErr) {
-        console.warn("Aviso ao buscar dados do usuário para e-mail de match:", userLookupErr);
-      }
+    // Optional email mirror using ONLY authoritative Firestore recipient and items
+    if (validation.recipientEmail) {
+      sendMatchNotificationEmail({
+        recipientEmail: validation.recipientEmail,
+        recipientName: validation.recipientName,
+        matchScore: validation.similarityScore,
+        newRegisteredItem: {
+          id: validation.newItem.id,
+          title: validation.newItem.title,
+          type: validation.newItem.type,
+          category: validation.newItem.category,
+          color: validation.newItem.color,
+          brand: validation.newItem.brand,
+          location: validation.newItem.location,
+          description: validation.newItem.description,
+          date: validation.newItem.date,
+        },
+        counterpartItem: {
+          id: validation.counterpartItem.id,
+          title: validation.counterpartItem.title,
+          type: validation.counterpartItem.type,
+          category: validation.counterpartItem.category,
+          color: validation.counterpartItem.color,
+          brand: validation.counterpartItem.brand,
+          location: validation.counterpartItem.location,
+          description: validation.counterpartItem.description,
+        },
+        reason: validation.matchReason,
+      }).catch((mailErr) =>
+        console.error(
+          "[Match Alert Email Error] Falha assíncrona no espelho de e-mail:",
+          redactLogMessage(mailErr?.message || mailErr)
+        )
+      );
     }
 
     logAIAudit({
       userId,
       userEmail,
-      userRole,
+      userRole: validation.callerRole,
       endpoint: "/api/fcm/send-match-alert",
       action: "FCM_PUSH_DISPATCH",
       status: "SUCCESS",
       details: {
-        targetUserId,
-        matchScore,
-        newItemId: newRegisteredItem.id,
-        lostItemId: userLostItem.id,
-        matchedFeatures,
+        recipientTag: hashTechnicalId(validation.recipientUid, "uid"),
+        similarityScore: validation.similarityScore,
+        newItemId: validation.newItem.id,
+        counterpartItemId: validation.counterpartItem.id,
       },
-      ip: getClientIp(req),
     });
 
-    return res.json({
+    return res.status(200).json({
       success: true,
-      message: "Alerta Push FCM e e-mail de correspondência processados com sucesso.",
+      message: "Alerta de correspondência registrado e processado com segurança.",
+      similarityScore: validation.similarityScore,
       notification: payload,
     });
   } catch (error: any) {
-    console.error("Erro no envio de push FCM:", error);
+    console.error("[FCM Match Alert Error]:", redactLogMessage(error?.message || error));
     return res.status(500).json({
-      error: process.env.NODE_ENV !== "production" ? (error.message || "Erro no servidor ao despachar push FCM.") : "Erro no servidor ao despachar push FCM.",
+      success: false,
+      error: "Erro interno no servidor ao processar alerta de correspondência.",
     });
   }
 });
@@ -5524,7 +5660,7 @@ export async function sendMatchNotificationEmail(
   if (!transporter) {
     legacyStatus = "PENDING_SMTP_CONFIG";
     console.log(
-      `[Email Service Notice] SMTP não configurado no servidor. Registrando despacho no Firestore para ${recipientEmail}.`
+      `[Email Service Notice] SMTP não configurado no servidor. Registrando despacho no Firestore (${redactEmailForLog(recipientEmail)}).`
     );
   } else {
     try {
@@ -5540,15 +5676,15 @@ export async function sendMatchNotificationEmail(
       legacyStatus = "SENT";
       messageId = info?.messageId || undefined;
       console.log(
-        `[Email Service Success] E-mail de correspondência enviado via SMTP para ${recipientEmail}. MessageId: ${messageId || "N/A"}`
+        `[Email Service Success] E-mail de correspondência enviado via SMTP (${redactEmailForLog(recipientEmail)}). MessageId: ${messageId || "N/A"}`
       );
     } catch (smtpErr: any) {
       sent = false;
       legacyStatus = "ERROR";
       sanitizedErr = sanitizeEmailError(smtpErr?.message || smtpErr || "Falha ao enviar e-mail via SMTP.");
       console.error(
-        `[Email Service Error] Falha ao enviar e-mail via SMTP para ${recipientEmail}:`,
-        sanitizedErr
+        `[Email Service Error] Falha ao enviar e-mail via SMTP (${redactEmailForLog(recipientEmail)}):`,
+        redactLogMessage(sanitizedErr)
       );
     }
   }
@@ -5572,8 +5708,11 @@ export async function sendMatchNotificationEmail(
         reason: reason || null,
         matchedFeatures: matchedFeatures || [],
       });
-    } catch (e) {
-      console.warn("[Firestore Log Warning] Não foi possível persistir email_notification:", e);
+    } catch (e: any) {
+      console.warn(
+        "[Firestore Log Warning] Não foi possível persistir email_notification:",
+        redactLogMessage(e?.message || e)
+      );
     }
   }
 
@@ -5588,85 +5727,118 @@ export async function sendMatchNotificationEmail(
   };
 }
 
-// Endpoint to send potential match notification email
+// Endpoint to send potential match notification email (Server-Authoritative)
 app.post(["/api/notifications/send-match-email", "/notifications/send-match-email"], requireAuth, generalRateLimiter, async (req, res) => {
   const userId = req.authUser!.uid;
-  const userEmail = req.authUser?.email;
-  const userRole = req.authUser?.role;
+  const userEmail = req.authUser?.email || "";
 
   try {
-    const { targetUserId, targetEmail, matchScore, newItem, counterpartItem, matchedFeatures, reason, currentUserEmail, currentUserName } = req.body;
-
-    if (!newItem || !counterpartItem) {
-      return res.status(400).json({ error: "Dados incompletos do objeto ou contraparte para envio de e-mail." });
-    }
-
-    let recipientEmail = String(targetEmail || "").trim();
-    let recipientName = "";
-
     const adminDb = getAdminFirestore();
-    if (!recipientEmail && targetUserId && adminDb) {
-      try {
-        const udoc = await adminDb.collection("users").doc(targetUserId).get();
-        if (udoc.exists) {
-          const udata = udoc.data();
-          recipientEmail = udata?.email || "";
-          recipientName = udata?.name || "";
-        }
-      } catch (err) {
-        console.warn("Erro ao buscar e-mail do usuário no Firestore:", err);
-      }
+    if (!adminDb) {
+      return res.status(503).json({
+        success: false,
+        code: "FIRESTORE_UNAVAILABLE",
+        error: "Serviço de banco de dados indisponível para validar correspondência.",
+      });
     }
 
-    if (!recipientEmail) {
-      // If counterpart user email couldn't be resolved, fallback to notifying currentUser if requested
-      recipientEmail = currentUserEmail || userEmail || "";
-      recipientName = currentUserName || "";
-    }
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    // Accept only item IDs — NEVER trust client targetEmail, targetUserId, titles, locations, or forged reasons
+    const normalizedIdsBody = {
+      newItemId:
+        typeof body.newItemId === "string"
+          ? body.newItemId
+          : typeof body.newItem?.id === "string"
+            ? body.newItem.id
+            : "",
+      counterpartItemId:
+        typeof body.counterpartItemId === "string"
+          ? body.counterpartItemId
+          : typeof body.counterpartItem?.id === "string"
+            ? body.counterpartItem.id
+            : "",
+    };
 
-    if (!recipientEmail) {
-      return res.status(400).json({ error: "Nenhum endereço de e-mail destinatário foi localizado para este alerta." });
+    const store = createFirestoreMatchSecurityStore(adminDb, getAdminAuth());
+    const validation = await authorizeAndPrepareMatchDispatch({
+      channel: "email",
+      caller: {
+        uid: userId,
+        email: userEmail,
+        emailVerified: req.authUser?.email_verified === true,
+      },
+      body: normalizedIdsBody,
+      store,
+    });
+
+    if (!("recipientUid" in validation)) {
+      return res.status(validation.statusCode).json({
+        success: false,
+        code: validation.code,
+        error: validation.error,
+      });
     }
 
     const emailResult = await sendMatchNotificationEmail({
-      recipientEmail,
-      recipientName,
-      matchScore: Number(matchScore) || 80,
-      newRegisteredItem: newItem,
-      counterpartItem,
-      matchedFeatures,
-      reason,
+      recipientEmail: validation.recipientEmail!,
+      recipientName: validation.recipientName,
+      matchScore: validation.similarityScore,
+      newRegisteredItem: {
+        id: validation.newItem.id,
+        title: validation.newItem.title,
+        type: validation.newItem.type,
+        category: validation.newItem.category,
+        color: validation.newItem.color,
+        brand: validation.newItem.brand,
+        location: validation.newItem.location,
+        description: validation.newItem.description,
+        date: validation.newItem.date,
+      },
+      counterpartItem: {
+        id: validation.counterpartItem.id,
+        title: validation.counterpartItem.title,
+        type: validation.counterpartItem.type,
+        category: validation.counterpartItem.category,
+        color: validation.counterpartItem.color,
+        brand: validation.counterpartItem.brand,
+        location: validation.counterpartItem.location,
+        description: validation.counterpartItem.description,
+      },
+      reason: validation.matchReason,
     });
 
     logAIAudit({
       userId,
       userEmail,
-      userRole,
+      userRole: validation.callerRole,
       endpoint: "/api/notifications/send-match-email",
       action: "MATCH_EMAIL_DISPATCH",
       status: emailResult.success ? "SUCCESS" : "FAILED",
       details: {
-        recipientEmail,
+        recipientTag: hashTechnicalId(validation.recipientUid, "uid"),
         status: emailResult.status,
-        matchScore,
-        newItemId: newItem.id,
-        counterpartItemId: counterpartItem.id,
+        similarityScore: validation.similarityScore,
+        newItemId: validation.newItem.id,
+        counterpartItemId: validation.counterpartItem.id,
       },
-      ip: getClientIp(req),
     });
 
-    return res.json({
+    // NEVER expose recipient email address in JSON response or error messages
+    return res.status(200).json({
       success: emailResult.success,
       status: emailResult.status,
-      message: emailResult.status === "SENT" 
-        ? `E-mail de notificação enviado com sucesso para ${recipientEmail}.`
-        : `Alerta registrado com sucesso. (Status: ${emailResult.status})`,
-      details: emailResult.details,
+      similarityScore: validation.similarityScore,
+      message:
+        emailResult.status === "SENT"
+          ? "Notificação de correspondência enviada com segurança ao titular do registro."
+          : `Alerta de correspondência registrado no servidor (status: ${emailResult.status}).`,
+      details: emailResult.details ? redactLogMessage(emailResult.details) : undefined,
     });
   } catch (error: any) {
-    console.error("Erro no endpoint send-match-email:", error);
+    console.error("[Match Email Error]:", redactLogMessage(error?.message || error));
     return res.status(500).json({
-      error: process.env.NODE_ENV !== "production" ? (error.message || "Erro interno ao processar e-mail de correspondência.") : "Erro interno ao processar e-mail de correspondência.",
+      success: false,
+      error: "Erro interno ao processar notificação de correspondência.",
     });
   }
 });
@@ -5762,8 +5934,8 @@ async function sendFeedbackToDiscord(ticket: {
     } catch {}
 
     const fields: Array<{ name: string; value: string; inline?: boolean }> = [
-      { name: "👤 Usuário", value: ticket.name || "Não informado", inline: true },
-      { name: "📧 E-mail", value: ticket.email || "Não informado", inline: true },
+      { name: "👤 Usuário", value: maskSenderNameForDiscord(ticket.name), inline: true },
+      { name: "📧 E-mail", value: maskEmailForDiscord(ticket.email), inline: true },
       { name: "🏷️ Tipo de Feedback", value: `${cat.emoji} ${cat.label}`, inline: true },
       { name: "⚡ Prioridade", value: priorityLabel, inline: true },
       { name: "📋 Protocolo", value: `\`${ticket.protocol}\``, inline: true },
@@ -5790,7 +5962,6 @@ async function sendFeedbackToDiscord(ticket: {
 
     const discordPayload = {
       username: "IFPR Achados e Perdidos - Feedback",
-      avatar_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/life-buoy.png",
       embeds: [
         {
           title: `${cat.emoji} [${cat.label}] ${ticket.subject}`.substring(0, 256),
@@ -5798,7 +5969,7 @@ async function sendFeedbackToDiscord(ticket: {
           color: cat.color,
           fields,
           footer: {
-            text: "IFPR Campus Ivaiporã • Central de Atendimento & Feedback",
+            text: "IFPR Campus Ivaiporã • Central de Atendimento & Feedback (dados completos via protocolo interno/SMTP)",
           },
           timestamp: ticket.timestamp,
         },
@@ -5807,17 +5978,11 @@ async function sendFeedbackToDiscord(ticket: {
 
     console.log(`[Discord Feedback Dispatch] Enviando notificação para o canal de suporte/feedback (Protocolo: ${ticket.protocol}, Categoria: ${ticket.category})...`);
 
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(discordPayload),
+    const outcome = await dispatchDiscordWebhookSafely(webhookUrl, discordPayload, {
+      logLabel: "Discord Feedback",
+      redactError: redactLogMessage,
     });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      console.warn(`[Discord Feedback Warning] Resposta HTTP ${response.status} do Webhook:`, errText);
+    if (!outcome.sent) {
       return false;
     }
 
@@ -5825,7 +5990,7 @@ async function sendFeedbackToDiscord(ticket: {
     return true;
   } catch (webhookErr: any) {
     // Isolamento resiliente: falhas no Discord nunca quebram a resposta do servidor nem o envio por e-mail
-    console.error("[Discord Feedback Error] Falha de conexão ao enviar para o Discord:", webhookErr?.message || webhookErr);
+    console.error("[Discord Feedback Error] Falha de conexão ao enviar para o Discord:", redactLogMessage(webhookErr?.message || webhookErr));
     return false;
   }
 }
@@ -5854,12 +6019,11 @@ app.post(
         }
       }
 
-      const bodyWithFallbackDiagnostics = {
+      // Respect explicit opt-in: never synthesize fallback clientDiagnostics from User-Agent when omitted
+      const safeClientDiagnostics = minimizeSupportClientDiagnostics(req.body?.clientDiagnostics);
+      const supportRequestBody = {
         ...(req.body || {}),
-        clientDiagnostics: req.body?.clientDiagnostics || {
-          userAgent: req.headers["user-agent"] || "unknown",
-          ip: getClientIp(req),
-        },
+        clientDiagnostics: safeClientDiagnostics || undefined,
       };
 
       const adminCredDiag = getFirebaseAdminCredentialDiagnostics();
@@ -5869,14 +6033,14 @@ app.post(
           process.env.FIRESTORE_EMULATOR_HOST
       );
 
-      const result = await executeSupportFeedback(bodyWithFallbackDiagnostics, {
+      const result = await executeSupportFeedback(supportRequestBody, {
         authenticatedUser,
         adminFirestore: canUseAdminDb ? getAdminFirestore() : null,
       });
 
       return res.status(result.statusCode).json(result.payload);
     } catch (error: any) {
-      console.error("Erro no envio do feedback de suporte:", error);
+      console.error("Erro no envio do feedback de suporte:", redactLogMessage(error?.message || error));
       return res.status(500).json({
         success: false,
         deliveryOutcome: "FAILED",
@@ -6085,113 +6249,24 @@ async function sendNovoAchadoToDiscord(item: {
     return false;
   }
 
-  try {
-    const sanitizedTitle = String(item.title || "Objeto Encontrado").trim().substring(0, 200);
-    const sanitizedDesc = String(item.description || "Nenhuma descrição fornecida.").trim().substring(0, 3900);
-    const sanitizedLocation = String(item.location || "Campus Ivaiporã").trim().substring(0, 100);
-    const sanitizedCategory = String(item.category || "Outros").trim().substring(0, 80);
-    const sanitizedColor = item.color && item.color.trim() ? item.color.trim() : null;
-    const sanitizedBrand = item.brand && item.brand.trim() ? item.brand.trim() : null;
+  const discordPayload = buildDiscordItemWebhookPayload(item, "ENCONTRADO");
+  console.log("[NOVO_ACHADO_DISCORD] dados preparados");
+  console.log("[NOVO_ACHADO_DISCORD] requisição enviada");
 
-    const dateFormatted = formatBrtDateServer(item.date);
-    const createdAtFormatted = formatBrtDateTimeServer(item.createdAt || item.updatedAt || new Date().toISOString());
-    const databaseIsoTimestamp = getIsoDatabaseTimestampServer(item.createdAt, item.updatedAt);
+  const outcome = await dispatchDiscordWebhookSafely(webhookUrl, discordPayload, {
+    logLabel: "Discord Novos Achados",
+    redactError: redactLogMessage,
+  });
 
-    const fields: Array<{ name: string; value: string; inline?: boolean }> = [
-      { name: "🏷️ Categoria", value: `**${sanitizedCategory}**`, inline: true },
-      { name: "📍 Local onde foi Encontrado", value: sanitizedLocation, inline: true },
-      { name: "📅 Data do Achado", value: `**${dateFormatted}**`, inline: true },
-      { name: "📊 Status do Item", value: "🟢 **Sob Custódia** *(Aguardando Retirada)*", inline: true },
-    ];
-
-    // Inclui usuário responsável apenas se presente
-    const rawRegistrar = item.registeredByName || (item as any).userName || (item as any).authorName;
-    if (rawRegistrar && typeof rawRegistrar === "string" && rawRegistrar.trim()) {
-      const cleanRegistrar = rawRegistrar.trim().substring(0, 100);
-      const roleSuffix = item.registeredByRole ? ` (${item.registeredByRole})` : "";
-      fields.push({
-        name: "👤 Registrado Por",
-        value: `${cleanRegistrar}${roleSuffix}`,
-        inline: true,
-      });
-    }
-
-    // Inclui número de protocolo apenas se presente
-    const rawProtocol = item.qrCodeId || (item as any).protocolNumber || (item as any).protocol || item.id;
-    if (rawProtocol && typeof rawProtocol === "string" && rawProtocol.trim() && rawProtocol.trim().toUpperCase() !== "N/A") {
-      const cleanProtocol = rawProtocol.trim().substring(0, 80);
-      fields.push({
-        name: "📋 Número / Protocolo",
-        value: `\`${cleanProtocol}\``,
-        inline: true,
-      });
-    }
-
-    if (sanitizedColor || sanitizedBrand) {
-      const visualParts = [
-        sanitizedColor ? `Cor: **${sanitizedColor}**` : null,
-        sanitizedBrand ? `Marca: **${sanitizedBrand}**` : null,
-      ].filter(Boolean);
-
-      fields.push({
-        name: "🎨 Características Visuais",
-        value: visualParts.join(" • ").substring(0, 1024),
-        inline: false,
-      });
-    }
-
-    fields.push({
-      name: "🕐 Registro no Banco de Dados",
-      value: createdAtFormatted,
-      inline: false,
-    });
-
-    const embed: any = {
-      title: `📦 Novo Achado Cadastrado: ${sanitizedTitle}`.substring(0, 256),
-      description: sanitizedDesc || "Objeto cadastrado no sistema do IFPR Campus Ivaiporã.",
-      color: 0x10b981, // Emerald Green representing IFPR / Achados
-      fields,
-      footer: {
-        text: "IFPR Campus Ivaiporã • Central de Achados e Perdidos • Evento Registrado",
-        icon_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/shield-check.png",
-      },
-      timestamp: databaseIsoTimestamp,
-    };
-
-    if (item.imageUrl && (item.imageUrl.startsWith("http://") || item.imageUrl.startsWith("https://"))) {
-      embed.image = { url: item.imageUrl };
-    }
-
-    const discordPayload = {
-      username: "IFPR Achados e Perdidos • #novos-achados",
-      avatar_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/package-search.png",
-      embeds: [embed],
-    };
-
-    console.log("[NOVO_ACHADO_DISCORD] dados preparados");
-
-    console.log("[NOVO_ACHADO_DISCORD] requisição enviada");
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(discordPayload),
-    });
-
-    console.log(`[NOVO_ACHADO_DISCORD] status HTTP: ${response.status}`);
-
-    if (!response.ok) {
-      const errText = await response.text();
-      console.warn(`[Discord Novos Achados Warning] HTTP ${response.status} do Webhook:`, errText);
-      return false;
-    }
-
-    console.log(`[Discord Novos Achados Success] Notificação enviada para #novos-achados: "${item.title}" (${item.id})`);
-    return true;
-  } catch (err: any) {
-    // Isolamento resiliente total: falhas no Discord nunca desfazem o cadastro do achado
-    console.error("[Discord Novos Achados Error] Falha ao enviar para o Discord:", err?.message || err);
+  if (typeof outcome.status === "number") {
+    console.log(`[NOVO_ACHADO_DISCORD] status HTTP: ${outcome.status}`);
+  }
+  if (!outcome.sent) {
     return false;
   }
+
+  console.log(`[Discord Novos Achados Success] Notificação enviada para #novos-achados (${item.id})`);
+  return true;
 }
 
 app.post(["/api/items/notify-novos-achados", "/items/notify-novos-achados"], requireAuth, generalRateLimiter, async (req, res) => {
@@ -6222,7 +6297,7 @@ app.post(["/api/items/notify-novos-achados", "/items/notify-novos-achados"], req
     const isStaffOrAdmin = req.authUser!.isAdmin || req.authUser!.role === "SERVIDOR";
 
     if (!isAuthor && !isStaffOrAdmin) {
-      console.warn(`[Discord Novos Achados Security Alert] Usuário ${callerUid} tentou despachar notificação para item de terceiro (${cleanItemId}). Acesso negado.`);
+      console.warn(`[Discord Novos Achados Security Alert] Usuário ${hashTechnicalId(callerUid, "uid")} tentou despachar notificação para item de terceiro (${cleanItemId}). Acesso negado.`);
       return res.status(403).json({
         success: false,
         error: "Acesso negado. Apenas o autor do cadastro ou servidores/administradores do IFPR podem notificar este item.",
@@ -6260,7 +6335,7 @@ app.post(["/api/items/notify-novos-achados", "/items/notify-novos-achados"], req
       brand: dbItem.brand ? String(dbItem.brand).trim().substring(0, 60) : undefined,
       imageUrl: (dbItem.imageUrl && (dbItem.imageUrl.startsWith("http://") || dbItem.imageUrl.startsWith("https://"))) ? dbItem.imageUrl : undefined,
       qrCodeId: dbItem.qrCodeId ? String(dbItem.qrCodeId).trim() : undefined,
-      registeredByName: dbItem.registeredByName ? String(dbItem.registeredByName).trim() : undefined,
+      registeredByName: resolveDiscordInstitutionalRegistrar(dbItem.registeredByRole),
       registeredByRole: dbItem.registeredByRole ? String(dbItem.registeredByRole).trim() : undefined,
       createdAt: dbItem.createdAt || new Date().toISOString(),
       updatedAt: dbItem.updatedAt || undefined,
@@ -6275,7 +6350,7 @@ app.post(["/api/items/notify-novos-achados", "/items/notify-novos-achados"], req
 
     // Envio assíncrono e resiliente
     sendNovoAchadoToDiscord(sanitizedItem).catch((err) => {
-      console.error("[Discord Novos Achados Background Error]:", err);
+      console.error("[Discord Novos Achados Background Error]:", redactLogMessage(err?.message || err));
     });
 
     return res.json({
@@ -6284,7 +6359,7 @@ app.post(["/api/items/notify-novos-achados", "/items/notify-novos-achados"], req
       itemId: cleanItemId,
     });
   } catch (error: any) {
-    console.error("Erro no endpoint notify-novos-achados:", error);
+    console.error("Erro no endpoint notify-novos-achados:", redactLogMessage(error?.message || error));
     return res.status(500).json({
       success: false,
       error: process.env.NODE_ENV !== "production" ? (error.message || "Erro ao processar notificação para o Discord.") : "Erro ao processar notificação para o Discord.",
@@ -6342,113 +6417,24 @@ async function sendNovaPerdaToDiscord(item: {
     return false;
   }
 
-  try {
-    const sanitizedTitle = String(item.title || "Objeto Perdido").trim().substring(0, 200);
-    const sanitizedDesc = String(item.description || "Nenhuma descrição detalhada fornecida.").trim().substring(0, 3900);
-    const sanitizedLocation = String(item.location || "Campus Ivaiporã (Local não especificado)").trim().substring(0, 100);
-    const sanitizedCategory = String(item.category || "Outros").trim().substring(0, 80);
-    const sanitizedColor = item.color && item.color.trim() ? item.color.trim() : null;
-    const sanitizedBrand = item.brand && item.brand.trim() ? item.brand.trim() : null;
+  const discordPayload = buildDiscordItemWebhookPayload(item, "PERDIDO");
+  console.log("[NOVA_PERDA_DISCORD] dados preparados");
+  console.log("[NOVA_PERDA_DISCORD] requisição enviada");
 
-    const dateFormatted = formatBrtDateServer(item.date);
-    const createdAtFormatted = formatBrtDateTimeServer(item.createdAt || item.updatedAt || new Date().toISOString());
-    const databaseIsoTimestamp = getIsoDatabaseTimestampServer(item.createdAt, item.updatedAt);
+  const outcome = await dispatchDiscordWebhookSafely(webhookUrl, discordPayload, {
+    logLabel: "Discord Novas Perdas",
+    redactError: redactLogMessage,
+  });
 
-    const fields: Array<{ name: string; value: string; inline?: boolean }> = [
-      { name: "🏷️ Categoria", value: `**${sanitizedCategory}**`, inline: true },
-      { name: "📍 Último Local Onde Foi Visto", value: sanitizedLocation, inline: true },
-      { name: "📅 Data da Perda", value: `**${dateFormatted}**`, inline: true },
-      { name: "📊 Status do Item", value: "🟡 **Perdido** *(Procura Ativa no Campus)*", inline: true },
-    ];
-
-    // Inclui usuário responsável apenas se presente
-    const rawRegistrar = item.registeredByName || (item as any).userName || (item as any).authorName;
-    if (rawRegistrar && typeof rawRegistrar === "string" && rawRegistrar.trim()) {
-      const cleanRegistrar = rawRegistrar.trim().substring(0, 100);
-      const roleSuffix = item.registeredByRole ? ` (${item.registeredByRole})` : "";
-      fields.push({
-        name: "👤 Usuário Responsável pelo Cadastro",
-        value: `${cleanRegistrar}${roleSuffix}`,
-        inline: true,
-      });
-    }
-
-    // Inclui número de protocolo apenas se presente
-    const rawProtocol = item.qrCodeId || (item as any).protocolNumber || (item as any).protocol || item.id;
-    if (rawProtocol && typeof rawProtocol === "string" && rawProtocol.trim() && rawProtocol.trim().toUpperCase() !== "N/A") {
-      const cleanProtocol = rawProtocol.trim().substring(0, 80);
-      fields.push({
-        name: "📋 Número / Protocolo",
-        value: `\`${cleanProtocol}\``,
-        inline: true,
-      });
-    }
-
-    if (sanitizedColor || sanitizedBrand) {
-      const visualParts = [
-        sanitizedColor ? `Cor: **${sanitizedColor}**` : null,
-        sanitizedBrand ? `Marca: **${sanitizedBrand}**` : null,
-      ].filter(Boolean);
-
-      fields.push({
-        name: "🎨 Características Visuais",
-        value: visualParts.join(" • ").substring(0, 1024),
-        inline: false,
-      });
-    }
-
-    fields.push({
-      name: "🕐 Registro no Banco de Dados",
-      value: createdAtFormatted,
-      inline: false,
-    });
-
-    const embed: any = {
-      title: `🔎 Novo Objeto Perdido Cadastrado: ${sanitizedTitle}`.substring(0, 256),
-      description: sanitizedDesc || "Objeto registrado como perdido no IFPR Campus Ivaiporã.",
-      color: 0xf59e0b, // Amber 0xf59e0b representing alert/lost item
-      fields,
-      footer: {
-        text: "IFPR Campus Ivaiporã • Central de Achados e Perdidos • Evento Registrado",
-        icon_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/shield-check.png",
-      },
-      timestamp: databaseIsoTimestamp,
-    };
-
-    if (item.imageUrl && (item.imageUrl.startsWith("http://") || item.imageUrl.startsWith("https://"))) {
-      embed.image = { url: item.imageUrl };
-    }
-
-    const discordPayload = {
-      username: "IFPR Achados e Perdidos • #novas-perdas",
-      avatar_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/search.png",
-      embeds: [embed],
-    };
-
-    console.log("[NOVA_PERDA_DISCORD] dados preparados");
-
-    console.log("[NOVA_PERDA_DISCORD] requisição enviada");
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(discordPayload),
-    });
-
-    console.log(`[NOVA_PERDA_DISCORD] status HTTP: ${response.status}`);
-
-    if (!response.ok) {
-      const errText = await response.text();
-      console.warn(`[Discord Novas Perdas Warning] HTTP ${response.status} do Webhook:`, errText);
-      return false;
-    }
-
-    console.log(`[Discord Novas Perdas Success] Notificação enviada para #novas-perdas: "${item.title}" (${item.id})`);
-    return true;
-  } catch (err: any) {
-    // Isolamento resiliente total: falhas no Discord nunca desfazem o cadastro da perda
-    console.error("[Discord Novas Perdas Error] Falha ao enviar para o Discord:", err?.message || err);
+  if (typeof outcome.status === "number") {
+    console.log(`[NOVA_PERDA_DISCORD] status HTTP: ${outcome.status}`);
+  }
+  if (!outcome.sent) {
     return false;
   }
+
+  console.log(`[Discord Novas Perdas Success] Notificação enviada para #novas-perdas (${item.id})`);
+  return true;
 }
 
 app.post(["/api/items/notify-novas-perdas", "/items/notify-novas-perdas"], requireAuth, generalRateLimiter, async (req, res) => {
@@ -6479,7 +6465,7 @@ app.post(["/api/items/notify-novas-perdas", "/items/notify-novas-perdas"], requi
     const isStaffOrAdmin = req.authUser!.isAdmin || req.authUser!.role === "SERVIDOR";
 
     if (!isAuthor && !isStaffOrAdmin) {
-      console.warn(`[Discord Novas Perdas Security Alert] Usuário ${callerUid} tentou despachar notificação para item de terceiro (${cleanItemId}). Acesso negado.`);
+      console.warn(`[Discord Novas Perdas Security Alert] Usuário ${hashTechnicalId(callerUid, "uid")} tentou despachar notificação para item de terceiro (${cleanItemId}). Acesso negado.`);
       return res.status(403).json({
         success: false,
         error: "Acesso negado. Apenas o autor do cadastro ou servidores/administradores do IFPR podem notificar este item.",
@@ -6517,7 +6503,7 @@ app.post(["/api/items/notify-novas-perdas", "/items/notify-novas-perdas"], requi
       brand: dbItem.brand ? String(dbItem.brand).trim().substring(0, 60) : undefined,
       imageUrl: (dbItem.imageUrl && (dbItem.imageUrl.startsWith("http://") || dbItem.imageUrl.startsWith("https://"))) ? dbItem.imageUrl : undefined,
       qrCodeId: dbItem.qrCodeId ? String(dbItem.qrCodeId).trim() : undefined,
-      registeredByName: dbItem.registeredByName ? String(dbItem.registeredByName).trim() : undefined,
+      registeredByName: resolveDiscordInstitutionalRegistrar(dbItem.registeredByRole),
       registeredByRole: dbItem.registeredByRole ? String(dbItem.registeredByRole).trim() : undefined,
       createdAt: dbItem.createdAt || new Date().toISOString(),
       updatedAt: dbItem.updatedAt || undefined,
@@ -6532,7 +6518,7 @@ app.post(["/api/items/notify-novas-perdas", "/items/notify-novas-perdas"], requi
 
     // Envio assíncrono e resiliente
     sendNovaPerdaToDiscord(sanitizedItem).catch((err) => {
-      console.error("[Discord Novas Perdas Background Error]:", err);
+      console.error("[Discord Novas Perdas Background Error]:", redactLogMessage(err?.message || err));
     });
 
     return res.json({
@@ -6541,7 +6527,7 @@ app.post(["/api/items/notify-novas-perdas", "/items/notify-novas-perdas"], requi
       itemId: cleanItemId,
     });
   } catch (error: any) {
-    console.error("Erro no endpoint notify-novas-perdas:", error);
+    console.error("Erro no endpoint notify-novas-perdas:", redactLogMessage(error?.message || error));
     return res.status(500).json({
       success: false,
       error: process.env.NODE_ENV !== "production" ? (error.message || "Erro ao processar notificação para o Discord.") : "Erro ao processar notificação para o Discord.",
@@ -7072,10 +7058,16 @@ app.post(["/api/automation/notify-item-returned", "/automation/notify-item-retur
     if (error?.message === "ITEM_NOT_FOUND") {
       return res.status(404).json({ success: false, error: "Ocorrência não encontrada no Firestore." });
     }
-    console.error("Erro na rota /api/automation/notify-item-returned:", error);
+    console.error(
+      "Erro na rota /api/automation/notify-item-returned:",
+      redactLogMessage(error?.message || error)
+    );
+    const isProd = process.env.NODE_ENV === "production";
     return res.status(500).json({
       success: false,
-      error: error?.message || "Erro interno ao processar e-mail de devolução.",
+      error: isProd
+        ? "Erro interno ao processar e-mail de devolução."
+        : redactLogMessage(error?.message || "Erro interno ao processar e-mail de devolução."),
     });
   }
 });
@@ -7639,7 +7631,7 @@ app.post(["/api/signature/confirm-signature", "/signature/confirm-signature"], g
             }
           }
         } catch (lookupErr) {
-          console.warn(`[Signature Warning] Falha ao buscar e-mail do emissor (${issuerUid}):`, lookupErr);
+          console.warn(`[Signature Warning] Falha ao buscar e-mail do emissor (${hashTechnicalId(issuerUid, "uid")}):`, redactLogMessage(lookupErr));
         }
       }
 
@@ -9874,7 +9866,7 @@ app.get(["/api/items/public-catalog", "/items/public-catalog"], generalRateLimit
       limit: page.limit,
     });
   } catch (err: any) {
-    console.error("Erro ao consultar projeção pública do catálogo:", err?.message || err);
+    console.error("Erro ao consultar projeção pública do catálogo:", redactLogMessage(err?.message || err));
     return res.status(500).json({ success: false, error: "Erro interno ao carregar catálogo público." });
   }
 });
@@ -9918,7 +9910,7 @@ app.get(["/api/items/public-history", "/items/public-history"], generalRateLimit
       limit: page.limit,
     });
   } catch (err: any) {
-    console.error("Erro ao consultar projeção pública do histórico de itens:", err?.message || err);
+    console.error("Erro ao consultar projeção pública do histórico de itens:", redactLogMessage(err?.message || err));
     return res.status(500).json({ success: false, error: "Erro interno ao carregar histórico público." });
   }
 });
@@ -10047,7 +10039,7 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     message: sanitizedMsg,
     method: req.method,
     url: req.originalUrl || req.url,
-    ip: getClientIp(req),
+    ip: hashTechnicalId(getClientIp(req), "ip"),
     timestamp: new Date().toISOString(),
   });
 

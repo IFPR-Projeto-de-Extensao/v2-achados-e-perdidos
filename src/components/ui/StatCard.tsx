@@ -35,7 +35,7 @@ export const StatCard: React.FC<StatCardProps> = ({
   className = "",
 }) => {
   const interactiveClasses = onClick
-    ? "cursor-pointer hover:border-[#16845B]/40 hover:shadow-[0_6px_20px_rgba(22,132,91,0.08)] active:scale-[0.99]"
+    ? "cursor-pointer hover:border-[#16845B]/40 hover:shadow-[0_6px_20px_rgba(22,132,91,0.08)] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0B1220]"
     : "";
 
   return (

@@ -714,7 +714,8 @@ export const WeeklyFlowD3Chart: React.FC<WeeklyFlowD3ChartProps> = ({
           <select
             value={selectedCategoryFilter}
             onChange={(e) => setSelectedCategoryFilter(e.target.value)}
-            className="py-1 px-3 rounded-xl bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 font-bold text-xs outline-none cursor-pointer text-neutral-800 dark:text-neutral-200"
+            aria-label={l("Filtrar por categoria", "Filter by category")}
+            className="py-1 px-3 rounded-xl bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 font-bold text-xs outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] cursor-pointer text-neutral-800 dark:text-neutral-200"
           >
             <option value="TODAS">{l("Todas as Categorias", "All Categories")}</option>
             {categoriesList.map((c) => (

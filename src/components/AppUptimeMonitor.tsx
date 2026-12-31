@@ -87,7 +87,7 @@ export const AppUptimeMonitor: React.FC = () => {
                   {l('Monitor de Disponibilidade do Aplicativo (30 Dias)', 'Application Uptime Monitor (30 Days)')}
                 </h2>
                 <span className="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-extrabold uppercase tracking-wider border border-emerald-500/20">
-                  {l('SLA 99,9% Ativo 🟢', '99.9% SLA Active 🟢')}
+                  {l('Registro Local PWA', 'Local PWA Log')}
                 </span>
               </div>
               <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
@@ -110,9 +110,10 @@ export const AppUptimeMonitor: React.FC = () => {
             </div>
 
             <button
+              type="button"
               onClick={handleManualPing}
               disabled={isPinging}
-              className="px-4 py-2.5 rounded-2xl bg-[#00843D] hover:bg-[#006e33] text-white text-xs font-black transition-all flex items-center space-x-2 shadow-sm disabled:opacity-50"
+              className="px-4 py-2.5 rounded-2xl bg-[#00843D] hover:bg-[#006e33] text-white text-xs font-black transition-all flex items-center space-x-2 shadow-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#00843D] cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${isPinging ? 'animate-spin' : ''}`} />
               <span>
@@ -169,10 +170,10 @@ export const AppUptimeMonitor: React.FC = () => {
                   style={{ width: `${stats.overallPercentage}%` }}
                 />
               </div>
-              <p className="text-[10px] text-neutral-400 flex items-center justify-between">
-                <span>{l('Meta SLA: 99,90%', 'SLA Target: 99.90%')}</span>
-                <span className="text-emerald-600 font-bold">
-                  {l('+0,08% acima da meta', '+0.08% above target')}
+              <p className="text-[10px] text-neutral-500 dark:text-neutral-400 flex items-center justify-between gap-2">
+                <span>{l('Base local do navegador (30 dias)', 'Local browser baseline (30 days)')}</span>
+                <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                  {stats.swStatus === 'ACTIVE' ? l('SW Ativo', 'SW Active') : l('Modo Seguro', 'Safe Mode')}
                 </span>
               </p>
             </div>
@@ -241,26 +242,30 @@ export const AppUptimeMonitor: React.FC = () => {
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-neutral-500 dark:text-neutral-400 uppercase flex items-center space-x-1.5">
                 <ShieldCheck className="w-4 h-4 text-purple-500" />
-                <span>{l('Verificações Service Worker', 'Service Worker Pings')}</span>
+                <span>{l('Verificação Manual do SW', 'Manual SW Verification')}</span>
               </span>
               <span className="px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 text-[10px] font-black">
-                {l('Segundo Plano', 'Background')}
+                {lastPingLatency !== null ? l('Medição Real', 'Measured') : l('Sob Demanda', 'On Demand')}
               </span>
             </div>
 
             <div className="flex items-baseline space-x-2">
               <span className="text-3xl sm:text-4xl font-black text-neutral-900 dark:text-white">
-                43.2k
+                {lastPingLatency !== null
+                  ? `${lastPingLatency} ms`
+                  : stats.swStatus === 'ACTIVE'
+                  ? l('Ativo', 'Active')
+                  : l('Inativo', 'Inactive')}
               </span>
-              <span className="text-xs text-neutral-400">
-                {l('verificações', 'checks')}
+              <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                {lastPingLatency !== null ? l('no último teste', 'on last check') : l('clique em Testar SW', 'click Ping SW')}
               </span>
             </div>
 
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
               {l(
-                'Pulsos automáticos a cada 60s em segundo plano no navegador.',
-                'Automatic heartbeats every 60s in the browser background.'
+                'Latência real aferida somente sob demanda via canal de mensagem do Service Worker.',
+                'Real latency measured only on demand via Service Worker message channel.'
               )}
             </p>
           </div>
@@ -326,13 +331,19 @@ export const AppUptimeMonitor: React.FC = () => {
 
                 return (
                   <button
+                    type="button"
                     key={day.dayIndex}
                     onClick={() => setSelectedDay(day)}
+                    aria-pressed={isSelected}
+                    aria-label={l(
+                      `Dia ${day.dateStr}: ${day.uptimePct}% Operacional`,
+                      `Day ${day.dateStr}: ${day.uptimePct}% Operational`
+                    )}
                     title={l(
                       `Dia ${day.dateStr}: ${day.uptimePct}% Operacional`,
                       `Day ${day.dateStr}: ${day.uptimePct}% Operational`
                     )}
-                    className={`group relative flex flex-col items-center justify-between p-1 rounded-xl h-24 sm:h-28 transition-all cursor-pointer focus:outline-none ${
+                    className={`group relative flex flex-col items-center justify-between p-1 rounded-xl h-24 sm:h-28 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00843D] ${
                       isSelected
                         ? 'ring-2 ring-offset-2 ring-[#00843D] dark:ring-emerald-400 scale-105 z-10'
                         : ''
@@ -370,8 +381,9 @@ export const AppUptimeMonitor: React.FC = () => {
                   </h4>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSelectedDay(null)}
-                  className="text-xs font-bold text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200"
+                  className="text-xs font-bold text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00843D] rounded-lg px-2 py-1 cursor-pointer"
                 >
                   {l('Fechar Detalhes ✕', 'Close Details ✕')}
                 </button>
@@ -473,8 +485,12 @@ export const AppUptimeMonitor: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] font-mono text-neutral-500 pt-1 border-t border-neutral-200/50 dark:border-neutral-800">
-                  <span>{l(`Latência Atual: ${sub.latencyMs} ms`, `Current Latency: ${sub.latencyMs} ms`)}</span>
-                  <span className="text-emerald-600 font-bold">{l('● Normal', '● Normal')}</span>
+                  <span>
+                    {sub.id === 'applet_core' && lastPingLatency !== null
+                      ? l(`Último ping SW: ${lastPingLatency} ms`, `Last SW ping: ${lastPingLatency} ms`)
+                      : l('Sem medição remota contínua', 'No continuous remote probe')}
+                  </span>
+                  <span className="text-emerald-600 font-bold">{l('● Operacional', '● Operational')}</span>
                 </div>
               </div>
             ))}

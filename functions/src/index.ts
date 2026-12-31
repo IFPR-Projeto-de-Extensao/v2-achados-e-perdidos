@@ -2,6 +2,7 @@ import { onRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import * as logger from "firebase-functions/logger";
 import { getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import {
   buildNovosAchadosEmbed,
@@ -48,6 +49,280 @@ export function getTargetFirestore() {
   }
 }
 
+/**
+ * Restricted CORS allowlist aligned with api/_lib/corsPolicy.ts.
+ * NOTE: CORS is defense-in-depth for browsers only and is NEVER treated as authentication.
+ */
+export const TRUSTED_FUNCTION_CORS_ORIGINS: Array<string | RegExp> = [
+  "https://localizamais.pclp.com.br",
+  "https://www.localizamais.pclp.com.br",
+  "https://localiza-plus-ifpr.vercel.app",
+  /^https:\/\/localiza-plus-ifpr-[a-z0-9-]+\.vercel\.app$/i,
+  /^https:\/\/ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i,
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+];
+
+const SIMPLE_EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const DEFAULT_ROOT_ADMIN_EMAIL = "paulocauan39@gmail.com";
+
+function redactErrorForLog(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || "Erro desconhecido");
+  return sanitizePii(
+    raw.replace(
+      /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi,
+      "https://discord.com/api/webhooks/[REDACTED]"
+    )
+  )
+    .replace(/[\r\n]+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
+
+function stripHeaderControls(value: unknown, maxLen: number): string {
+  if (value === null || value === undefined) return "";
+  return String(value).replace(/[\r\n\0]+/g, " ").trim().slice(0, maxLen);
+}
+
+function extractTimestampMsForStanding(val: unknown): number | null {
+  if (!val || typeof val !== "object" || Array.isArray(val) || val instanceof Date) {
+    return null;
+  }
+  const c = val as Record<string, any>;
+  try {
+    if (typeof c.toMillis === "function") {
+      const ms = c.toMillis();
+      return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+    if (typeof c.toDate === "function") {
+      const d = c.toDate();
+      if (d instanceof Date) {
+        const ms = d.getTime();
+        return Number.isFinite(ms) && ms > 0 ? ms : null;
+      }
+      return null;
+    }
+    const sec =
+      typeof c.seconds === "number" && Number.isFinite(c.seconds)
+        ? c.seconds
+        : typeof c._seconds === "number" && Number.isFinite(c._seconds)
+        ? c._seconds
+        : null;
+    if (sec !== null) {
+      const rawNanos = typeof c.seconds === "number" ? c.nanoseconds : c._nanoseconds;
+      if (rawNanos !== undefined && (typeof rawNanos !== "number" || !Number.isFinite(rawNanos))) {
+        return null;
+      }
+      const ms = sec * 1000 + Math.floor((rawNanos ?? 0) / 1_000_000);
+      return Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isUserStandingBlocked(udata: Record<string, any> | null | undefined): boolean {
+  if (!udata || typeof udata !== "object") return false;
+  if (udata.active === false) return true;
+  const hasStatusKey = Object.prototype.hasOwnProperty.call(udata, "status") && udata.status !== undefined;
+  if (hasStatusKey && udata.status !== "active" && udata.status !== "suspended") {
+    return true;
+  }
+  const effectiveStatus = hasStatusKey ? String(udata.status) : "active";
+  const nowMs = Date.now();
+  const checkDeadline = (field: "blockExpiresAt" | "suspendedUntil") => {
+    if (!Object.prototype.hasOwnProperty.call(udata, field) || udata[field] === undefined) {
+      return { isValid: false, isInvalid: false, isActive: false, isExpired: false };
+    }
+    const ms = extractTimestampMsForStanding(udata[field]);
+    if (ms === null) {
+      return { isValid: false, isInvalid: true, isActive: false, isExpired: false };
+    }
+    return { isValid: true, isInvalid: false, isActive: ms > nowMs, isExpired: ms <= nowMs };
+  };
+  const blockEval = checkDeadline("blockExpiresAt");
+  const suspendedEval = checkDeadline("suspendedUntil");
+  if (blockEval.isInvalid || suspendedEval.isInvalid) return true;
+  if (blockEval.isActive || suspendedEval.isActive) return true;
+  if (effectiveStatus === "suspended") {
+    return !(suspendedEval.isValid && suspendedEval.isExpired);
+  }
+  return false;
+}
+
+export interface VerifiedCloudFunctionCaller {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  isAdmin: boolean;
+  isRoot: boolean;
+  isBlocked: boolean;
+  role: string;
+}
+
+export type CloudFunctionAuthOutcome =
+  | { ok: true; caller: VerifiedCloudFunctionCaller }
+  | { ok: false; statusCode: number; code: string; error: string };
+
+export interface CloudFunctionAuthDeps {
+  verifyIdToken?: (token: string) => Promise<{ uid?: string; email?: string | null; email_verified?: boolean }>;
+  db?: any;
+}
+
+/**
+ * Verifies Firebase ID Token cryptographically and resolves RBAC / standing
+ * strictly from server-side Firestore (/users and /role_assignments) and pinned Root Admin env vars.
+ * Never trusts client-supplied role/admin/UID parameters or unverified claims.
+ */
+export async function verifyCloudFunctionCaller(
+  req: { headers?: Record<string, any> },
+  deps: CloudFunctionAuthDeps = {}
+): Promise<CloudFunctionAuthOutcome> {
+  const rawHeader = req?.headers?.authorization || req?.headers?.Authorization;
+  if (!rawHeader || typeof rawHeader !== "string" || !rawHeader.startsWith("Bearer ")) {
+    return {
+      ok: false,
+      statusCode: 401,
+      code: "UNAUTHENTICATED",
+      error: "Autenticação obrigatória. Forneça um token Bearer válido.",
+    };
+  }
+
+  const token = rawHeader.slice("Bearer ".length).trim();
+  if (!token) {
+    return {
+      ok: false,
+      statusCode: 401,
+      code: "TOKEN_MISSING",
+      error: "Token de autenticação não informado.",
+    };
+  }
+
+  let decoded: { uid?: string; email?: string | null; email_verified?: boolean };
+  try {
+    const verifyFn = deps.verifyIdToken ?? ((t: string) => getAuth().verifyIdToken(t));
+    decoded = await verifyFn(token);
+  } catch (err) {
+    logger.warn("[CloudFunction Auth] Falha na validação de token Bearer:", {
+      errorMessage: redactErrorForLog(err),
+    });
+    return {
+      ok: false,
+      statusCode: 401,
+      code: "INVALID_TOKEN",
+      error: "Token de autenticação inválido ou expirado.",
+    };
+  }
+
+  if (!decoded?.uid) {
+    return {
+      ok: false,
+      statusCode: 401,
+      code: "INVALID_IDENTITY",
+      error: "Identidade do usuário não validada.",
+    };
+  }
+
+  const configuredRootEmail = (process.env.ROOT_ADMIN_EMAIL ?? DEFAULT_ROOT_ADMIN_EMAIL).trim().toLowerCase();
+  const configuredRootUid = (process.env.ROOT_ADMIN_UID || "").trim();
+  const callerEmail = String(decoded.email || "").trim().toLowerCase();
+  const emailVerified = decoded.email_verified === true;
+  const isRoot =
+    Boolean(configuredRootEmail) &&
+    Boolean(configuredRootUid) &&
+    callerEmail === configuredRootEmail &&
+    emailVerified &&
+    decoded.uid === configuredRootUid;
+
+  const db = deps.db ?? getTargetFirestore();
+  let isAdmin = false;
+  let isBlocked = false;
+  let dbRole: string | undefined;
+  let approvalStatus: string | undefined;
+
+  try {
+    const uDoc = await db.collection("users").doc(decoded.uid).get();
+    const uData: Record<string, any> = uDoc?.exists ? uDoc.data() || {} : {};
+    isBlocked = isUserStandingBlocked(uData);
+    dbRole = typeof uData.role === "string" ? uData.role.trim().toUpperCase() : undefined;
+    approvalStatus =
+      typeof uData.approvalStatus === "string" ? uData.approvalStatus.trim().toUpperCase() : undefined;
+
+    let hasAdminAssignment = false;
+    try {
+      const assignDoc = await db.collection("role_assignments").doc(decoded.uid).get();
+      if (assignDoc?.exists) {
+        const aData: Record<string, any> = assignDoc.data() || {};
+        if (
+          aData.targetUserId === decoded.uid &&
+          aData.active === true &&
+          aData.assignedRole === "ADMIN" &&
+          aData.approvalStatus === "APROVADO"
+        ) {
+          hasAdminAssignment = true;
+        }
+      }
+    } catch {
+      hasAdminAssignment = false;
+    }
+
+    if (isBlocked) {
+      isAdmin = false;
+    } else if (isRoot) {
+      isAdmin = true;
+      dbRole = "ADMIN";
+    } else if (emailVerified && hasAdminAssignment) {
+      isAdmin = true;
+      dbRole = "ADMIN";
+    }
+  } catch (err) {
+    logger.warn("[CloudFunction Auth] Falha ao consultar standing no Firestore:", {
+      errorMessage: redactErrorForLog(err),
+    });
+    if (isRoot) {
+      isAdmin = true;
+      dbRole = "ADMIN";
+    } else {
+      return {
+        ok: false,
+        statusCode: 503,
+        code: "AUTH_BACKEND_UNAVAILABLE",
+        error: "Não foi possível validar suas permissões no momento.",
+      };
+    }
+  }
+
+  if (isBlocked) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: "ACCOUNT_BLOCKED",
+      error: "Conta suspensa, bloqueada ou desativada.",
+    };
+  }
+
+  const safeNonAdminRole =
+    dbRole && dbRole !== "ADMIN" && (dbRole !== "SERVIDOR" || (approvalStatus === "APROVADO" && emailVerified))
+      ? dbRole
+      : "ALUNO";
+
+  return {
+    ok: true,
+    caller: {
+      uid: decoded.uid,
+      email: callerEmail,
+      emailVerified,
+      isAdmin,
+      isRoot,
+      isBlocked: false,
+      role: isAdmin ? "ADMIN" : safeNonAdminRole,
+    },
+  };
+}
+
 // Re-export all formatting, embed, and sender utilities
 export * from "./discordEmbedHelper";
 export * from "./utils/discord";
@@ -92,6 +367,7 @@ export interface FeedbackTicket {
 
 export interface EmbedFormatOptions {
   maskEmail?: boolean;
+  maskName?: boolean;
   includeDiagnostics?: boolean;
 }
 
@@ -115,6 +391,27 @@ export function sanitizeEmailForPrivacy(email: string, mask: boolean = false): s
 }
 
 /**
+ * Sanitizes sender display name for Discord privacy when masking is enabled.
+ */
+export function sanitizeSenderNameForPrivacy(name: string, mask: boolean = true): string {
+  const trimmed = sanitizePii(String(name || "").replace(/\s+/g, " ").trim());
+  if (!trimmed) return "Não informado";
+  if (!mask) return trimmed.substring(0, 100);
+
+  const parts = trimmed.split(" ").filter(Boolean);
+  if (parts.length === 1) {
+    const word = parts[0];
+    return (word.length <= 2 ? `${word[0]}*` : `${word[0]}${"*".repeat(Math.min(5, word.length - 1))}`).substring(0, 100);
+  }
+  const first = parts[0];
+  const restInitials = parts
+    .slice(1, 3)
+    .map((p) => `${p[0].toUpperCase()}.`)
+    .join(" ");
+  return `${first} ${restInitials}`.trim().substring(0, 100);
+}
+
+/**
  * Formats a feedback ticket into a structured, color-coded Discord Embed
  * adhering to Discord embed limits, professional typography, and user privacy standards.
  */
@@ -122,7 +419,7 @@ export function formatDiscordFeedbackEmbed(
   ticket: FeedbackTicket,
   options: EmbedFormatOptions = {}
 ) {
-  const { maskEmail = false, includeDiagnostics = true } = options;
+  const { maskEmail = true, maskName = true, includeDiagnostics = true } = options;
 
   const categoryConfig: Record<
     string,
@@ -184,7 +481,7 @@ export function formatDiscordFeedbackEmbed(
     dateFormatted = ticket.timestamp;
   }
 
-  const sanitizedName = sanitizePii(String(ticket.name || "Não informado").trim()).substring(0, 100);
+  const sanitizedName = sanitizeSenderNameForPrivacy(ticket.name, maskName);
   const displayEmail = sanitizeEmailForPrivacy(ticket.email, maskEmail);
   const sanitizedSubject = sanitizePii(String(ticket.subject || "Sem assunto").trim()).substring(0, 200);
   const sanitizedMessage = sanitizePii(String(ticket.message || "Nenhuma mensagem fornecida.").trim()).substring(0, 3900);
@@ -253,7 +550,6 @@ export function formatDiscordFeedbackEmbed(
 
   return {
     username: "IFPR Achados e Perdidos • Feedback",
-    avatar_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/life-buoy.png",
     embeds: [
       {
         title: embedTitle,
@@ -261,8 +557,7 @@ export function formatDiscordFeedbackEmbed(
         color: cat.color,
         fields,
         footer: {
-          text: "IFPR Campus Ivaiporã • Central de Atendimento & Feedback",
-          icon_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/shield-check.png",
+          text: "IFPR Campus Ivaiporã • Central de Atendimento & Feedback (dados completos via protocolo interno/SMTP)",
         },
         timestamp: ticket.timestamp,
       },
@@ -326,7 +621,7 @@ export async function triggerEmailService(
   };
 
   logger.info(
-    `[Legacy Feedback Ticket Recorded - No SMTP] Protocol: ${protocol} | From: ${sanitizeEmailForPrivacy(emailRecord.senderEmail, true)} | To: ${destinationEmail} | Subject: ${emailSubject}`
+    `[Legacy Feedback Ticket Recorded - No SMTP] Protocol: ${protocol} | From: ${sanitizeEmailForPrivacy(emailRecord.senderEmail, true)} | To: ${destinationEmail}`
   );
 
   let ticketPersisted = false;
@@ -413,52 +708,111 @@ export async function notifyFeedback(
   };
 }
 
-/**
- * Firebase Cloud Function: sendFeedback (Legacy HTTP endpoint preserved for compatibility)
- */
-export const sendFeedback = onRequest({ cors: true }, async (req, res) => {
+export async function handleSendFeedbackRequest(
+  req: { method?: string; headers?: Record<string, any>; body?: any },
+  deps: CloudFunctionAuthDeps & {
+    notifyFeedbackFn?: typeof notifyFeedback;
+  } = {}
+): Promise<{ statusCode: number; payload: Record<string, any> }> {
   if (req.method !== "POST") {
-    res.status(405).json({ success: false, error: "Method not allowed. Use POST." });
-    return;
+    return {
+      statusCode: 405,
+      payload: { success: false, error: "Method not allowed. Use POST." },
+    };
+  }
+
+  const auth = await verifyCloudFunctionCaller(req, deps);
+  if (!auth.ok) {
+    const failure = auth as Extract<CloudFunctionAuthOutcome, { ok: false }>;
+    return {
+      statusCode: failure.statusCode,
+      payload: { success: false, error: failure.error, code: failure.code },
+    };
   }
 
   try {
-    const feedback: FeedbackData = req.body || {};
-    const { name, email, subject, message } = feedback;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const name = stripHeaderControls(body.name, 100);
+    const email = stripHeaderControls(body.email, 120);
+    const subject = stripHeaderControls(body.subject, 150);
+    const message = String(body.message || "").trim().slice(0, 4000);
+    const category = stripHeaderControls(body.category || "FEEDBACK", 60) || "FEEDBACK";
+    const priority = stripHeaderControls(body.priority || "MEDIA", 30) || "MEDIA";
 
     if (!name || !email || !subject || !message) {
-      res.status(400).json({
-        success: false,
-        error: "Por favor, preencha todos os campos obrigatórios: nome, e-mail, assunto e descrição da mensagem.",
-      });
-      return;
+      return {
+        statusCode: 400,
+        payload: {
+          success: false,
+          error: "Por favor, preencha todos os campos obrigatórios: nome, e-mail, assunto e descrição da mensagem.",
+        },
+      };
     }
 
-    const result = await notifyFeedback(feedback);
+    if (!SIMPLE_EMAIL_PATTERN.test(email)) {
+      return {
+        statusCode: 400,
+        payload: {
+          success: false,
+          code: "INVALID_EMAIL",
+          error: "Informe um endereço de e-mail válido.",
+        },
+      };
+    }
+
+    const feedback: FeedbackData = {
+      name,
+      email,
+      category,
+      subject,
+      message,
+      priority,
+      clientDiagnostics: body.clientDiagnostics,
+    };
+
+    const notifyFn = deps.notifyFeedbackFn ?? ((fb: FeedbackData) => notifyFeedback(fb, { db: deps.db }));
+    const result = await notifyFn(feedback);
     const statusCode = result.success ? 200 : 503;
 
-    res.status(statusCode).json({
-      success: result.success,
-      deliveryOutcome: result.deliveryOutcome,
-      protocol: result.protocol,
-      message: result.discordDispatched
-        ? "Relato enviado ao Discord, mas esta Cloud Function legada não possui transporte SMTP configurado."
-        : "Não foi possível enviar o relato: Cloud Function legada sem SMTP configurado e falha/ausência do webhook Discord.",
-      timestamp: result.timestamp,
-      destinationEmail: result.emailResult.destinationEmail,
-      emailSubject: result.emailResult.emailSubject,
-      smtpDispatched: false,
-      smtpStatus: result.smtpStatus,
-      discordDispatched: result.discordDispatched,
-      ticketPersisted: Boolean(result.emailResult.ticketPersisted),
+    return {
+      statusCode,
+      payload: {
+        success: result.success,
+        deliveryOutcome: result.deliveryOutcome,
+        protocol: result.protocol,
+        message: result.discordDispatched
+          ? "Relato enviado ao Discord, mas esta Cloud Function legada não possui transporte SMTP configurado."
+          : "Não foi possível enviar o relato: Cloud Function legada sem SMTP configurado e falha/ausência do webhook Discord.",
+        timestamp: result.timestamp,
+        destinationEmail: result.emailResult.destinationEmail,
+        emailSubject: result.emailResult.emailSubject,
+        smtpDispatched: false,
+        smtpStatus: result.smtpStatus,
+        discordDispatched: result.discordDispatched,
+        ticketPersisted: Boolean(result.emailResult.ticketPersisted),
+      },
+    };
+  } catch (error) {
+    logger.error("[sendFeedback Cloud Function Error]", {
+      errorMessage: redactErrorForLog(error),
     });
-  } catch (error: any) {
-    logger.error("[sendFeedback Cloud Function Error]:", error);
-    res.status(500).json({
-      success: false,
-      error: error?.message || "Erro interno ao processar feedback.",
-    });
+    return {
+      statusCode: 500,
+      payload: {
+        success: false,
+        code: "INTERNAL_ERROR",
+        error: "Erro interno ao processar feedback.",
+      },
+    };
   }
+}
+
+/**
+ * Firebase Cloud Function: sendFeedback (Legacy HTTP endpoint hardened with auth & restricted CORS)
+ */
+export const sendFeedback = onRequest({ cors: TRUSTED_FUNCTION_CORS_ORIGINS }, async (req, res) => {
+  const result = await handleSendFeedbackRequest(req);
+  res.status(result.statusCode).json(result.payload);
 });
 
 export type FoundItemData = FoundItemPayload;
@@ -490,44 +844,154 @@ export async function sendNovaPerdaToDiscord(item: FoundItemData): Promise<Disco
   return dispatchLostItemWebhook(item);
 }
 
-/**
- * Helper / Cloud Function HTTPS endpoint: notifyNewFound / notifyNovoAchado
- */
-export const notifyNewFound = onRequest({ cors: true }, async (req, res) => {
+export async function handleNotifyItemWebhookRequest(
+  req: { method?: string; headers?: Record<string, any>; body?: any },
+  kind: "ENCONTRADO" | "PERDIDO",
+  deps: CloudFunctionAuthDeps & {
+    dispatchFn?: (item: FoundItemData) => Promise<DiscordDispatchResult>;
+  } = {}
+): Promise<{ statusCode: number; payload: Record<string, any> }> {
+  const isLost = kind === "PERDIDO";
+  const channelLabel = isLost ? "#novas-perdas" : "#novos-achados";
+  const logName = isLost ? "notifyNovaPerda" : "notifyNewFound";
+
   if (req.method !== "POST") {
-    res.status(405).json({ success: false, error: "Method not allowed. Use POST." });
-    return;
+    return {
+      statusCode: 405,
+      payload: { success: false, error: "Method not allowed. Use POST." },
+    };
+  }
+
+  const auth = await verifyCloudFunctionCaller(req, deps);
+  if (!auth.ok) {
+    const failure = auth as Extract<CloudFunctionAuthOutcome, { ok: false }>;
+    return {
+      statusCode: failure.statusCode,
+      payload: { success: false, error: failure.error, code: failure.code },
+    };
   }
 
   try {
-    const item: FoundItemData = req.body?.item || req.body;
-    if (!item || !item.title) {
-      res.status(400).json({ success: false, error: "Dados do item ausentes ou incompletos." });
-      return;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const rawItem = body.item && typeof body.item === "object" ? body.item : body;
+    const rawItemId = typeof rawItem?.id === "string" ? rawItem.id : typeof body.itemId === "string" ? body.itemId : "";
+    const cleanItemId = rawItemId.trim();
+
+    if (!cleanItemId || cleanItemId.length > 128) {
+      return {
+        statusCode: 400,
+        payload: {
+          success: false,
+          code: "INVALID_ITEM_ID",
+          error: "Identificador do item (id) ausente ou inválido.",
+        },
+      };
     }
 
-    const normalizedType = String(item.type || "").toUpperCase().trim();
-    if (normalizedType !== "ENCONTRADO" && normalizedType !== "ACHADO") {
-      res.status(200).json({
-        success: true,
-        message: "Item não é do tipo ENCONTRADO/ACHADO. Ignorado para o canal #novos-achados.",
-      });
-      return;
+    const db = deps.db ?? getTargetFirestore();
+    const docRef = db.collection("items").doc(cleanItemId);
+    const docSnap = await docRef.get();
+    if (!docSnap?.exists) {
+      return {
+        statusCode: 404,
+        payload: {
+          success: false,
+          code: "ITEM_NOT_FOUND",
+          error: "Ocorrência não encontrada no banco de dados.",
+        },
+      };
     }
 
-    const result = await dispatchFoundItemWebhook(item);
-    res.status(200).json({
-      success: true,
-      dispatched: result.success,
-      status: result.status,
-      message: result.success
-        ? "Notificação despachada com sucesso para o canal #novos-achados."
-        : "Webhook não configurado ou retorno com aviso.",
+    const dbItem = (docSnap.data() || {}) as FoundItemData;
+    const isAuthor = Boolean(dbItem.registeredByUserId && dbItem.registeredByUserId === auth.caller.uid);
+    const isStaffOrAdmin = auth.caller.isAdmin || auth.caller.role === "SERVIDOR";
+    if (!isAuthor && !isStaffOrAdmin) {
+      return {
+        statusCode: 403,
+        payload: {
+          success: false,
+          code: "FORBIDDEN_NOT_AUTHORIZED",
+          error: "Acesso negado. Apenas o autor do cadastro ou servidores/administradores podem notificar este item.",
+        },
+      };
+    }
+
+    const normalizedType = String(dbItem.type || "").toUpperCase().trim();
+    const expectedMatch = isLost
+      ? normalizedType === "PERDIDO" || normalizedType === "PERDA"
+      : normalizedType === "ENCONTRADO" || normalizedType === "ACHADO";
+    if (!expectedMatch) {
+      return {
+        statusCode: 400,
+        payload: {
+          success: false,
+          code: "ITEM_TYPE_MISMATCH",
+          error: `Ocorrência não corresponde ao canal ${channelLabel}.`,
+        },
+      };
+    }
+
+    if (dbItem.discordNotified === true) {
+      return {
+        statusCode: 200,
+        payload: {
+          success: true,
+          itemId: cleanItemId,
+          alreadyNotified: true,
+          message: `Item já notificado anteriormente no canal ${channelLabel}.`,
+        },
+      };
+    }
+
+    const dispatch = deps.dispatchFn ?? (isLost ? dispatchLostItemWebhook : dispatchFoundItemWebhook);
+    const result = await dispatch({
+      ...dbItem,
+      id: cleanItemId,
+      type: kind,
     });
-  } catch (error: any) {
-    logger.error("[notifyNewFound Cloud Function Error]:", error);
-    res.status(500).json({ success: false, error: error?.message || "Erro interno ao processar notificação." });
+
+    if (result.success) {
+      await docRef
+        .update({
+          discordNotified: true,
+          discordNotifiedAt: new Date().toISOString(),
+        })
+        .catch(() => {});
+    }
+
+    return {
+      statusCode: 200,
+      payload: {
+        success: true,
+        itemId: cleanItemId,
+        dispatched: result.success,
+        status: result.status,
+        message: result.success
+          ? `Notificação despachada com sucesso para o canal ${channelLabel}.`
+          : "Webhook não configurado ou retorno com aviso.",
+      },
+    };
+  } catch (error) {
+    logger.error(`[${logName} Cloud Function Error]`, {
+      errorMessage: redactErrorForLog(error),
+    });
+    return {
+      statusCode: 500,
+      payload: {
+        success: false,
+        code: "INTERNAL_ERROR",
+        error: "Erro interno ao processar notificação.",
+      },
+    };
   }
+}
+
+/**
+ * Helper / Cloud Function HTTPS endpoint: notifyNewFound / notifyNovoAchado
+ */
+export const notifyNewFound = onRequest({ cors: TRUSTED_FUNCTION_CORS_ORIGINS }, async (req, res) => {
+  const result = await handleNotifyItemWebhookRequest(req, "ENCONTRADO");
+  res.status(result.statusCode).json(result.payload);
 });
 
 export const notifyNovoAchado = notifyNewFound;
@@ -535,41 +999,9 @@ export const notifyNovoAchado = notifyNewFound;
 /**
  * Cloud Function HTTPS endpoint: notifyNovaPerda
  */
-export const notifyNovaPerda = onRequest({ cors: true }, async (req, res) => {
-  if (req.method !== "POST") {
-    res.status(405).json({ success: false, error: "Method not allowed. Use POST." });
-    return;
-  }
-
-  try {
-    const item: FoundItemData = req.body?.item || req.body;
-    if (!item || !item.title) {
-      res.status(400).json({ success: false, error: "Dados do item ausentes ou incompletos." });
-      return;
-    }
-
-    const normalizedType = String(item.type || "").toUpperCase().trim();
-    if (normalizedType !== "PERDIDO" && normalizedType !== "PERDA") {
-      res.status(200).json({
-        success: true,
-        message: "Item não é do tipo PERDIDO/PERDA. Ignorado para o canal #novas-perdas.",
-      });
-      return;
-    }
-
-    const result = await dispatchLostItemWebhook(item);
-    res.status(200).json({
-      success: true,
-      dispatched: result.success,
-      status: result.status,
-      message: result.success
-        ? "Notificação despachada com sucesso para o canal #novas-perdas."
-        : "Webhook não configurado ou retorno com aviso.",
-    });
-  } catch (error: any) {
-    logger.error("[notifyNovaPerda Cloud Function Error]:", error);
-    res.status(500).json({ success: false, error: error?.message || "Erro interno ao processar notificação." });
-  }
+export const notifyNovaPerda = onRequest({ cors: TRUSTED_FUNCTION_CORS_ORIGINS }, async (req, res) => {
+  const result = await handleNotifyItemWebhookRequest(req, "PERDIDO");
+  res.status(result.statusCode).json(result.payload);
 });
 
 // ============================================================================
@@ -584,7 +1016,9 @@ export const notifyNovaPerda = onRequest({ cors: true }, async (req, res) => {
  *  - 'PERDIDO' or 'PERDA'       -> '#novas-perdas'
  *  - Any other or undefined    -> Safely ignored with explicit warning log
  */
-export const onItemCreated = onDocumentCreated("items/{itemId}", async (event) => {
+export const onItemCreated = onDocumentCreated(
+  { document: "items/{itemId}", database: NAMED_FIRESTORE_DATABASE_ID },
+  async (event) => {
   const data = event.data?.data() as FoundItemData | undefined;
   const itemId = event.params.itemId;
 
@@ -598,7 +1032,7 @@ export const onItemCreated = onDocumentCreated("items/{itemId}", async (event) =
 
     if (rawType === "ENCONTRADO" || rawType === "ACHADO") {
       logger.info(
-        `[onItemCreated] Roteando item #${itemId} ("${data.title}") com tipo "${rawType}" para #novos-achados.`
+        `[onItemCreated] Roteando item #${itemId} com tipo "${rawType}" para #novos-achados.`
       );
       await dispatchFoundItemWebhook({
         ...data,
@@ -610,7 +1044,7 @@ export const onItemCreated = onDocumentCreated("items/{itemId}", async (event) =
 
     if (rawType === "PERDIDO" || rawType === "PERDA") {
       logger.info(
-        `[onItemCreated] Roteando item #${itemId} ("${data.title}") com tipo "${rawType}" para #novas-perdas.`
+        `[onItemCreated] Roteando item #${itemId} com tipo "${rawType}" para #novas-perdas.`
       );
       await dispatchLostItemWebhook({
         ...data,
@@ -636,7 +1070,9 @@ export const onNovaPerdaCreated = onItemCreated;
  * Cloud Function Firestore Trigger: onNewFoundItemCreated
  * Triggers automatically whenever a new document is created in the legacy 'found_items' collection
  */
-export const onNewFoundItemCreated = onDocumentCreated("found_items/{itemId}", async (event) => {
+export const onNewFoundItemCreated = onDocumentCreated(
+  { document: "found_items/{itemId}", database: NAMED_FIRESTORE_DATABASE_ID },
+  async (event) => {
   const data = event.data?.data() as FoundItemData | undefined;
   const itemId = event.params.itemId;
 
@@ -649,7 +1085,7 @@ export const onNewFoundItemCreated = onDocumentCreated("found_items/{itemId}", a
 
   await executeFirestoreTriggerSafely("onNewFoundItemCreated", `found_items/${itemId}`, async () => {
     logger.info(
-      `[onNewFoundItemCreated] Novo registro detectado em 'found_items/${itemId}': "${data.title || "Sem título"}"`
+      `[onNewFoundItemCreated] Novo registro detectado em 'found_items/${itemId}'.`
     );
     await dispatchFoundItemWebhook({
       ...data,
@@ -663,7 +1099,9 @@ export const onNewFoundItemCreated = onDocumentCreated("found_items/{itemId}", a
  * Cloud Function Firestore Trigger: onNewLostItemCreated
  * Triggers automatically whenever a new document is created in the legacy 'lost_items' collection
  */
-export const onNewLostItemCreated = onDocumentCreated("lost_items/{itemId}", async (event) => {
+export const onNewLostItemCreated = onDocumentCreated(
+  { document: "lost_items/{itemId}", database: NAMED_FIRESTORE_DATABASE_ID },
+  async (event) => {
   const data = event.data?.data() as FoundItemData | undefined;
   const itemId = event.params.itemId;
 
@@ -676,7 +1114,7 @@ export const onNewLostItemCreated = onDocumentCreated("lost_items/{itemId}", asy
 
   await executeFirestoreTriggerSafely("onNewLostItemCreated", `lost_items/${itemId}`, async () => {
     logger.info(
-      `[onNewLostItemCreated] Novo registro detectado em 'lost_items/${itemId}': "${data.title || "Sem título"}"`
+      `[onNewLostItemCreated] Novo registro detectado em 'lost_items/${itemId}'.`
     );
     await dispatchLostItemWebhook({
       ...data,
@@ -690,7 +1128,9 @@ export const onNewLostItemCreated = onDocumentCreated("lost_items/{itemId}", asy
  * Cloud Function Firestore Trigger: notifyNewLoss
  * Triggers automatically whenever a new document is created in the legacy 'perdas' collection
  */
-export const notifyNewLoss = onDocumentCreated("perdas/{lossId}", async (event) => {
+export const notifyNewLoss = onDocumentCreated(
+  { document: "perdas/{lossId}", database: NAMED_FIRESTORE_DATABASE_ID },
+  async (event) => {
   const data = event.data?.data() as FoundItemData | undefined;
   const lossId = event.params.lossId;
 
@@ -701,7 +1141,7 @@ export const notifyNewLoss = onDocumentCreated("perdas/{lossId}", async (event) 
 
   await executeFirestoreTriggerSafely("notifyNewLoss", `perdas/${lossId}`, async () => {
     logger.info(
-      `[notifyNewLoss] Novo registro de perda detectado na coleção 'perdas/${lossId}': "${data.title || "Sem título"}"`
+      `[notifyNewLoss] Novo registro de perda detectado na coleção 'perdas/${lossId}'.`
     );
     await dispatchLostItemWebhook({
       ...data,
@@ -821,47 +1261,120 @@ export async function handleLegacyItemReturnedRecord(params: {
 /**
  * Cloud Function Firestore Trigger: onItemReturned (Legacy trigger preserved without fake DELIVERED status)
  */
-export const onItemReturned = onDocumentUpdated("items/{itemId}", async (event) => {
-  const beforeData = event.data?.before?.data() as any;
-  const afterData = event.data?.after?.data() as any;
-  const itemId = event.params.itemId;
+export const onItemReturned = onDocumentUpdated(
+  { document: "items/{itemId}", database: NAMED_FIRESTORE_DATABASE_ID },
+  async (event) => {
+    const beforeData = event.data?.before?.data() as any;
+    const afterData = event.data?.after?.data() as any;
+    const itemId = event.params.itemId;
 
-  if (!beforeData || !afterData) {
-    logger.warn(`[onItemReturned] Snapshot vazio para 'items/${itemId}'.`);
-    return;
-  }
-
-  try {
-    await handleLegacyItemReturnedRecord({
-      itemId,
-      beforeData,
-      afterData,
-    });
-  } catch (err: any) {
-    logger.error(`[onItemReturned] Erro ao gravar registro no Firestore:`, err);
-  }
-});
-
-/**
- * Cloud Function HTTPS endpoint: sendItemReturnedEmail (Legacy endpoint preserved without fake DELIVERED status)
- */
-export const sendItemReturnedEmail = onRequest({ cors: true }, async (req, res) => {
-  if (req.method !== "POST") {
-    res.status(405).json({ success: false, error: "Method not allowed. Use POST." });
-    return;
-  }
-
-  try {
-    const { itemId, itemTitle, recipientEmail, recipientName, resolutionNotes } = req.body || {};
-
-    if (!itemId || !itemTitle || !recipientEmail) {
-      res.status(400).json({
-        success: false,
-        error: "Parâmetros obrigatórios ausentes (itemId, itemTitle, recipientEmail).",
-      });
+    if (!beforeData || !afterData) {
+      logger.warn(`[onItemReturned] Snapshot vazio para 'items/${itemId}'.`);
       return;
     }
 
+    try {
+      await handleLegacyItemReturnedRecord({
+        itemId,
+        beforeData,
+        afterData,
+      });
+    } catch (err) {
+      logger.error("[onItemReturned] Erro ao gravar registro no Firestore.", {
+        itemId,
+        errorMessage: redactErrorForLog(err),
+      });
+    }
+  }
+);
+
+export async function handleSendItemReturnedEmailRequest(
+  req: { method?: string; headers?: Record<string, any>; body?: any },
+  deps: CloudFunctionAuthDeps = {}
+): Promise<{ statusCode: number; payload: Record<string, any> }> {
+  if (req.method !== "POST") {
+    return {
+      statusCode: 405,
+      payload: { success: false, error: "Method not allowed. Use POST." },
+    };
+  }
+
+  const auth = await verifyCloudFunctionCaller(req, deps);
+  if (!auth.ok) {
+    const failure = auth as Extract<CloudFunctionAuthOutcome, { ok: false }>;
+    return {
+      statusCode: failure.statusCode,
+      payload: { success: false, error: failure.error, code: failure.code },
+    };
+  }
+
+  if (!auth.caller.isAdmin && auth.caller.role !== "SERVIDOR") {
+    return {
+      statusCode: 403,
+      payload: {
+        success: false,
+        code: "FORBIDDEN_STAFF_OR_ADMIN_REQUIRED",
+        error: "Acesso negado. Apenas servidores ou administradores autorizados podem registrar notificações de devolução.",
+      },
+    };
+  }
+
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const itemId = typeof body.itemId === "string" ? body.itemId.trim() : "";
+    const recipientEmail = stripHeaderControls(body.recipientEmail, 120);
+    const recipientName = stripHeaderControls(body.recipientName, 100);
+    const resolutionNotes = stripHeaderControls(body.resolutionNotes, 500);
+
+    if (!itemId || itemId.length > 128 || !recipientEmail) {
+      return {
+        statusCode: 400,
+        payload: {
+          success: false,
+          code: "MISSING_REQUIRED_FIELDS",
+          error: "Parâmetros obrigatórios ausentes ou inválidos (itemId, recipientEmail).",
+        },
+      };
+    }
+
+    if (!SIMPLE_EMAIL_PATTERN.test(recipientEmail)) {
+      return {
+        statusCode: 400,
+        payload: {
+          success: false,
+          code: "INVALID_EMAIL",
+          error: "Endereço de e-mail do destinatário inválido.",
+        },
+      };
+    }
+
+    const db = deps.db ?? getTargetFirestore();
+    const itemSnap = await db.collection("items").doc(itemId).get();
+    if (!itemSnap?.exists) {
+      return {
+        statusCode: 404,
+        payload: {
+          success: false,
+          code: "ITEM_NOT_FOUND",
+          error: "Item não encontrado no banco de dados.",
+        },
+      };
+    }
+
+    const dbItem = itemSnap.data() || {};
+    const dbStatus = String(dbItem.status || "").toUpperCase().trim();
+    if (dbStatus !== "DEVOLVIDO") {
+      return {
+        statusCode: 409,
+        payload: {
+          success: false,
+          code: "ITEM_NOT_RETURNED",
+          error: "Notificação de devolução só pode ser registrada para itens oficialmente com status DEVOLVIDO.",
+        },
+      };
+    }
+
+    const itemTitle = stripHeaderControls(dbItem.title || "Objeto", 150) || "Objeto";
     const timestamp = new Date().toISOString();
     const emailSubject = `🎉 Seu objeto "${itemTitle}" foi devolvido com sucesso! - IFPR Achados e Perdidos`;
     const emailBody =
@@ -872,7 +1385,6 @@ export const sendItemReturnedEmail = onRequest({ cors: true }, async (req, res) 
       `Atenciosamente,\n` +
       `SEBAC / Guarita - IFPR Campus Ivaiporã`;
 
-    const db = getTargetFirestore();
     const docId = `legacy_manual_return_${itemId}`;
 
     await db.collection("email_notifications").doc(docId).set(
@@ -888,6 +1400,7 @@ export const sendItemReturnedEmail = onRequest({ cors: true }, async (req, res) 
         status: "PENDING_SMTP_CONFIG",
         emailSent: false,
         sentAt: null,
+        requestedByUid: auth.caller.uid,
         deliveryNote:
           "Cloud Function legada sendItemReturnedEmail não possui transporte SMTP configurado; utilize /api/automation/notify-item-returned.",
         createdAt: timestamp,
@@ -895,20 +1408,41 @@ export const sendItemReturnedEmail = onRequest({ cors: true }, async (req, res) 
       { merge: true }
     );
 
-    res.status(503).json({
-      success: false,
-      emailSent: false,
-      status: "PENDING_SMTP_CONFIG",
-      code: "LEGACY_FUNCTION_NO_SMTP",
-      error:
-        "Esta Cloud Function legada não possui transporte SMTP configurado e não envia e-mails reais. Utilize /api/automation/notify-item-returned.",
-      recipientEmail,
-      subject: emailSubject,
-      timestamp,
+    return {
+      statusCode: 503,
+      payload: {
+        success: false,
+        emailSent: false,
+        status: "PENDING_SMTP_CONFIG",
+        code: "LEGACY_FUNCTION_NO_SMTP",
+        error:
+          "Esta Cloud Function legada não possui transporte SMTP configurado e não envia e-mails reais. Utilize /api/automation/notify-item-returned.",
+        recipientEmail,
+        subject: emailSubject,
+        timestamp,
+      },
+    };
+  } catch (error) {
+    logger.error("[sendItemReturnedEmail Error]", {
+      errorMessage: redactErrorForLog(error),
     });
-  } catch (error: any) {
-    logger.error("[sendItemReturnedEmail Error]:", error);
-    res.status(500).json({ success: false, error: error?.message || "Erro interno ao processar registro." });
+    return {
+      statusCode: 500,
+      payload: {
+        success: false,
+        code: "INTERNAL_ERROR",
+        error: "Erro interno ao processar registro.",
+      },
+    };
   }
+}
+
+/**
+ * Cloud Function HTTPS endpoint: sendItemReturnedEmail (Legacy endpoint hardened with staff/admin auth & restricted CORS)
+ */
+export const sendItemReturnedEmail = onRequest({ cors: TRUSTED_FUNCTION_CORS_ORIGINS }, async (req, res) => {
+  const result = await handleSendItemReturnedEmailRequest(req);
+  res.status(result.statusCode).json(result.payload);
 });
+
 

@@ -1,4 +1,11 @@
 import { getAdminAuth, getAdminFirestore, verifyServerlessCallerAccess } from "../_lib/firebaseAdmin.js";
+import { applyEndpointCorsPolicy } from "../_lib/corsPolicy.js";
+import { redactLogMessage } from "../_lib/logRedaction.js";
+import {
+  buildDiscordItemWebhookPayload,
+  dispatchDiscordWebhookSafely,
+  resolveDiscordInstitutionalRegistrar,
+} from "../_lib/discordPrivacy.js";
 
 function getDiscordNovasPerdasWebhookUrl(): string {
   return (
@@ -11,58 +18,6 @@ function getDiscordNovasPerdasWebhookUrl(): string {
   ).trim();
 }
 
-function parseDateSafe(dateInput?: any): Date | null {
-  if (!dateInput) return null;
-  if (dateInput instanceof Date) return isNaN(dateInput.getTime()) ? null : dateInput;
-  if (typeof dateInput === "number") {
-    const d = new Date(dateInput > 1e11 ? dateInput : dateInput * 1000);
-    return isNaN(d.getTime()) ? null : d;
-  }
-  if (typeof dateInput === "string") {
-    const trimmed = dateInput.trim();
-    if (!trimmed) return null;
-    const d = new Date(trimmed);
-    return isNaN(d.getTime()) ? null : d;
-  }
-  return null;
-}
-
-function formatBrtDate(dateInput?: any): string {
-  const parsed = parseDateSafe(dateInput);
-  if (!parsed) return typeof dateInput === "string" && dateInput ? dateInput : "Data não informada";
-  try {
-    return parsed.toLocaleDateString("pt-BR", {
-      timeZone: "America/Sao_Paulo",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  } catch {
-    return String(dateInput);
-  }
-}
-
-function formatBrtDateTime(dateInput?: any): string {
-  const parsed = parseDateSafe(dateInput);
-  if (!parsed) return typeof dateInput === "string" && dateInput ? dateInput : "Momento do registro";
-  try {
-    const datePart = parsed.toLocaleDateString("pt-BR", {
-      timeZone: "America/Sao_Paulo",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-    const timePart = parsed.toLocaleTimeString("pt-BR", {
-      timeZone: "America/Sao_Paulo",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    return `${datePart} às ${timePart} (BRT)`;
-  } catch {
-    return String(dateInput);
-  }
-}
-
 async function sendNovaPerdaToDiscord(item: any): Promise<boolean> {
   const webhookUrl = getDiscordNovasPerdasWebhookUrl();
   if (!webhookUrl) {
@@ -70,93 +25,12 @@ async function sendNovaPerdaToDiscord(item: any): Promise<boolean> {
     return false;
   }
 
-  try {
-    const sanitizedTitle = String(item.title || "Objeto Perdido").trim().substring(0, 200);
-    const sanitizedDesc = String(item.description || "Nenhuma descrição detalhada fornecida.").trim().substring(0, 3900);
-    const sanitizedLocation = String(item.location || "Campus Ivaiporã (Local não especificado)").trim().substring(0, 100);
-    const sanitizedCategory = String(item.category || "Outros").trim().substring(0, 80);
-    const sanitizedColor = item.color && item.color.trim() ? item.color.trim() : null;
-    const sanitizedBrand = item.brand && item.brand.trim() ? item.brand.trim() : null;
-
-    const dateFormatted = formatBrtDate(item.date);
-    const createdAtFormatted = formatBrtDateTime(item.createdAt || item.updatedAt || new Date().toISOString());
-
-    const fields: Array<{ name: string; value: string; inline?: boolean }> = [
-      { name: "🏷️ Categoria", value: `**${sanitizedCategory}**`, inline: true },
-      { name: "📍 Último Local Onde Foi Visto", value: sanitizedLocation, inline: true },
-      { name: "📅 Data da Perda", value: `**${dateFormatted}**`, inline: true },
-      { name: "📊 Status do Item", value: "🟡 **Perdido** *(Procura Ativa no Campus)*", inline: true },
-    ];
-
-    const rawRegistrar = item.registeredByName || item.userName || item.authorName;
-    if (rawRegistrar && typeof rawRegistrar === "string" && rawRegistrar.trim()) {
-      fields.push({
-        name: "👤 Usuário Responsável pelo Cadastro",
-        value: rawRegistrar.trim().substring(0, 100),
-        inline: true,
-      });
-    }
-
-    const rawProtocol = item.qrCodeId || item.protocolNumber || item.protocol || item.id;
-    if (rawProtocol && typeof rawProtocol === "string" && rawProtocol.trim() && rawProtocol.trim().toUpperCase() !== "N/A") {
-      fields.push({
-        name: "📋 Número / Protocolo",
-        value: `\`${rawProtocol.trim().substring(0, 80)}\``,
-        inline: true,
-      });
-    }
-
-    if (sanitizedColor || sanitizedBrand) {
-      const parts = [
-        sanitizedColor ? `Cor: **${sanitizedColor}**` : null,
-        sanitizedBrand ? `Marca: **${sanitizedBrand}**` : null,
-      ].filter(Boolean);
-      fields.push({
-        name: "🎨 Características Visuais",
-        value: parts.join(" • ").substring(0, 1024),
-        inline: false,
-      });
-    }
-
-    fields.push({
-      name: "🕐 Registro no Banco de Dados",
-      value: createdAtFormatted,
-      inline: false,
-    });
-
-    const embed: any = {
-      title: `🔎 Novo Objeto Perdido Cadastrado: ${sanitizedTitle}`.substring(0, 256),
-      description: sanitizedDesc,
-      color: 0xf59e0b,
-      fields,
-      footer: {
-        text: "IFPR Campus Ivaiporã • Central de Achados e Perdidos • Evento Registrado",
-        icon_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/shield-check.png",
-      },
-      timestamp: new Date().toISOString(),
-    };
-
-    if (item.imageUrl && (item.imageUrl.startsWith("http://") || item.imageUrl.startsWith("https://"))) {
-      embed.image = { url: item.imageUrl };
-    }
-
-    const discordPayload = {
-      username: "IFPR Achados e Perdidos • #novas-perdas",
-      avatar_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/search.png",
-      embeds: [embed],
-    };
-
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(discordPayload),
-    });
-
-    return response.ok;
-  } catch (err: any) {
-    console.error("[Discord Novas Perdas Error]:", err?.message || err);
-    return false;
-  }
+  const discordPayload = buildDiscordItemWebhookPayload(item, "PERDIDO");
+  const outcome = await dispatchDiscordWebhookSafely(webhookUrl, discordPayload, {
+    logLabel: "Discord Novas Perdas",
+    redactError: redactLogMessage,
+  });
+  return outcome.sent;
 }
 
 async function parseBody(req: any): Promise<any> {
@@ -177,11 +51,20 @@ async function parseBody(req: any): Promise<any> {
 }
 
 export default async function handler(req: any, res: any) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
+  const corsResult = applyEndpointCorsPolicy(req, res, {
+    policyClass: "ADMIN_SENSITIVE",
+    methods: "POST, OPTIONS",
+  });
 
-  if (req.method === "OPTIONS") return res.status(200).end();
+  if (!corsResult.allowed) {
+    return res.status(corsResult.statusCode || 403).json({
+      success: false,
+      error: corsResult.error || "Origem não autorizada.",
+      code: corsResult.code || "CORS_ORIGIN_FORBIDDEN",
+    });
+  }
+
+  if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "POST") return res.status(405).json({ success: false, error: "Method not allowed. Use POST." });
 
   // 1. Mandatory Token Verification
@@ -290,7 +173,7 @@ export default async function handler(req: any, res: any) {
       brand: dbItem.brand ? String(dbItem.brand).trim().substring(0, 60) : undefined,
       imageUrl: (dbItem.imageUrl && (dbItem.imageUrl.startsWith("http://") || dbItem.imageUrl.startsWith("https://"))) ? dbItem.imageUrl : undefined,
       qrCodeId: dbItem.qrCodeId ? String(dbItem.qrCodeId).trim() : undefined,
-      registeredByName: dbItem.registeredByName ? String(dbItem.registeredByName).trim() : undefined,
+      registeredByName: resolveDiscordInstitutionalRegistrar(dbItem.registeredByRole),
       registeredByRole: dbItem.registeredByRole ? String(dbItem.registeredByRole).trim() : undefined,
       createdAt: dbItem.createdAt || new Date().toISOString(),
       updatedAt: dbItem.updatedAt || undefined,
@@ -310,7 +193,7 @@ export default async function handler(req: any, res: any) {
       discordDispatched: dispatched,
     });
   } catch (error: any) {
-    console.error("[notify-novas-perdas API Error]:", error?.message || error);
+    console.error("[notify-novas-perdas API Error]:", redactLogMessage(error?.message || error));
     const isProd = process.env.NODE_ENV === "production";
     return res.status(500).json({
       success: false,

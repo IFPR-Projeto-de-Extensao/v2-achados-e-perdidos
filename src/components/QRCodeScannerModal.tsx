@@ -417,7 +417,7 @@ export const QRCodeScannerModal: React.FC = () => {
                   </div>
 
                   {cameraPermissionStatus === "denied" ? (
-                    <div className="space-y-1">
+                    <div role="alert" className="space-y-1">
                       <p className="text-xs font-semibold text-rose-400 flex items-center justify-center gap-1.5">
                         <AlertCircle className="w-4 h-4 shrink-0" />
                         <span>{language === "en" ? "Camera access blocked" : "Acesso à câmera bloqueado"}</span>
@@ -571,11 +571,17 @@ export const QRCodeScannerModal: React.FC = () => {
               className="bg-[#EBF5F0]/55 dark:bg-emerald-950/25 border-[#16845B]/30 dark:border-emerald-800/60 space-y-3"
             >
               <div className="flex items-center gap-3">
-                <img
-                  src={foundItem.imageUrl}
-                  alt={foundItem.title}
-                  className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                />
+                {foundItem.imageUrl ? (
+                  <img
+                    src={foundItem.imageUrl}
+                    alt={foundItem.title}
+                    className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-[#16845B] shrink-0">
+                    <QrCode className="w-6 h-6" aria-hidden="true" />
+                  </div>
+                )}
                 <div className="flex-1 min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <UIBadge tone="emerald">

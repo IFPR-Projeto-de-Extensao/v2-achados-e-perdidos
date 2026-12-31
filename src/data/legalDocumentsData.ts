@@ -54,7 +54,7 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
   campus: "Campus Ivaiporã",
   project: "Projeto InovaIF",
   address: "Rua Max Arthur Greipel, nº 505 – Parque Industrial, Ivaiporã – PR, CEP 86873-400",
-  lastUpdated: "18 de agosto de 2026",
+  lastUpdated: "31 de dezembro de 2026",
   contactEmail: "localizamais0@gmail.com",
   dpoName: "Paulo Cauan Lima Pereira",
   dpoEmail: "paulocauan39@gmail.com",
@@ -104,9 +104,9 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
         "Senha de acesso: tratada em formato estritamente criptografado (hash seguro) pelo serviço Firebase Authentication, sem acesso em texto plano pela equipe do projeto;",
         "Vínculo institucional: categoria do usuário (Aluno, Servidor Docente/Técnico ou Secretaria/Administrador);",
         "Curso ou setor de lotação: para fins de direcionamento e verificação institucional;",
-        "Número de matrícula ou registro acadêmico: para validação de titularidade em registros e emissão de comprovantes;",
+        "Número de matrícula ou registro acadêmico (opcional): informado voluntariamente pelo titular para validação institucional e emissão de comprovantes (não sendo gerado artificialmente quando omitido);",
         "Número de telefone ou WhatsApp (opcional): para facilitar contato urgente em caso de localização de pertences críticos;",
-        "Foto de perfil / Avatar: imagem de avatar pública ou foto fornecida na autenticação federada com a conta Google;",
+        "Foto de perfil / Avatar: imagem de avatar enviada pelo titular, placeholder local ou foto vinculada à autenticação federada com a conta Google;",
         "Identificador Único (UID): código identificador exclusivo gerado pelo Firebase Authentication.",
       ],
     },
@@ -139,7 +139,8 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
         "Nome do manifestante;",
         "E-mail para resposta;",
         "Tipo de manifestação (Dúvida, Sugestão, Elogio, Relato de Problema ou Solicitação Geral);",
-        "Conteúdo detalhado da mensagem e data de envio.",
+        "Conteúdo detalhado da mensagem, protocolo gerado e data de envio;",
+        "Diagnóstico técnico básico do dispositivo (resolução de tela, status de conectividade, idioma e rota atual): enviado somente quando o usuário autoriza expressamente a caixa de seleção correspondente no formulário de suporte.",
       ],
     },
     {
@@ -150,10 +151,10 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
         "Para assegurar a integridade, segurança, estabilidade e disponibilidade da plataforma:",
       ],
       bulletItems: [
-        "Endereço IP: processado estritamente em memória volátil de servidor para mecanismos de limitação de taxa (rate limiting), mitigação de ataques de negação de serviço e proteção contra fraudes, não sendo utilizado para perfilamento pessoal;",
-        "Informações do navegador e dispositivo: dados de User-Agent, tipo de sistema operacional e resolução para fins de renderização responsiva;",
-        "Tokens de Notificação Web Push: identificadores temporários do Firebase Cloud Messaging (FCM) para entrega de notificações no dispositivo autorizado pelo usuário;",
-        "Métricas de desempenho e telemetria anônima: tempos de carregamento de páginas e latência de rede.",
+        "Endereço IP (derivado por chave criptográfica HMAC em memória/limite de taxa): utilizado exclusivamente em rotas de servidor para limitação de requisições (rate limiting), prevenção a abusos e mitigação de ataques, sem armazenamento de IP bruto em eventos analíticos. No controle distribuído (coleção analytics_rate_limits), persiste-se apenas o identificador HMAC não reversível da janela, o contador e os metadados de expiração (expiresAtMs e expiresAt); a exclusão física automática desses registros expirados depende de ativação externa de política TTL no console do Firestore (não habilitada por padrão no repositório);",
+        "Categoria de dispositivo e idioma de interface: classificados de forma resumida (mobile, tablet ou desktop) para compatibilidade responsiva e métricas agregadas;",
+        "Tokens de Notificação Web Push (FCM): solicitados e gravados localmente apenas quando o serviço Web Push (chave VAPID) estiver configurado e mediante permissão expressa do navegador;",
+        "Métricas técnicas de desempenho e eventos de navegação minimizados: rotas sem query strings ou tokens, tempos de carregamento e estabilidade operacional.",
       ],
     },
     {
@@ -266,7 +267,7 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
         {
           type: "note",
           title: "Restrição Operacional",
-          text: "O compartilhamento de informações através desses webhooks fica estritamente limitado aos dados necessários para a finalidade operacional correspondente (como categoria do item, local e data), sendo processado em canais restritos da equipe e coordenação.",
+          text: "O compartilhamento de informações através desses webhooks fica estritamente limitado aos dados necessários para a finalidade operacional correspondente (como categoria do item, local e data), sendo processado em canais restritos da equipe e coordenação. Nos avisos de suporte encaminhados ao Discord, nome e e-mail do remetente são mascarados e correlacionados pelo número de protocolo; os dados completos de contato permanecem restritos ao registro interno do chamado e ao canal de e-mail (SMTP).",
         },
       ],
     },
@@ -283,7 +284,8 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
       num: 16,
       title: "Analytics, telemetria e monitoramento",
       paragraphs: [
-        "O Localiza+ utiliza ferramentas de telemetria técnica e mensuração de desempenho, tais como Vercel Analytics e Vercel Speed Insights. Essas ferramentas coletam dados técnicos agregados e anônimos sobre tempo de carregamento de páginas, estabilidade e erros de execução, com o objetivo exclusivo de aprimorar a velocidade e a confiabilidade do sistema, sem qualquer rastreamento comportamental invasivo ou cruzamento com bases de dados de publicidade.",
+        "O Localiza+ utiliza o componente Vercel Speed Insights para medição agregada de desempenho e estabilidade de interface, bem como registro interno minimizado de eventos de uso em /api/analytics/track (roteado pelo servidor unificado em api/index.ts / Express e armazenado na coleção protegida analytics_events quando o acesso administrativo ao Firestore está disponível, com buffer temporário em memória como fallback local, sempre com bloqueio explícito de e-mail, UID, telefone, matrícula, parâmetros de consulta e endereço IP bruto).",
+        "O carregamento de Firebase Analytics, Firebase Performance Monitoring e Google Analytics (gtag.js) permanece desabilitado por padrão no código-fonte, operando somente em regime estritamente opcional (opt-in) quando explicitamente habilitado em variáveis de ambiente do servidor/implantação, sem fins publicitários.",
       ],
     },
     {
@@ -291,12 +293,13 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
       num: 17,
       title: "Cookies, armazenamento local e tecnologias semelhantes",
       paragraphs: [
-        "O sistema utiliza recursos de armazenamento local do navegador do usuário para proporcionar uma experiência fluida:",
+        "O sistema utiliza recursos de armazenamento local do navegador do usuário exclusivamente para manter funcionalidades essenciais e disponibilidade offline:",
       ],
       bulletItems: [
-        "localStorage e sessionStorage: utilizados para manter a sessão de login ativa entre abas, salvar o tema visual escolhido (claro ou escuro) e o idioma da interface (Português ou Inglês);",
-        "IndexedDB: utilizado como cache local do Progressive Web App (PWA) para viabilizar consultas offline parciais e enfileirar cadastros em caso de oscilação de conectividade no campus;",
-        "Não são utilizados cookies de rastreamento publicitário comercial de terceiros.",
+        "localStorage e sessionStorage: utilizados para preferências de interface (tema claro/escuro, modo de alto contraste e idioma PT-BR/EN-US), histórico local de buscas recentes (ifpr_search_history, que pode ser limpo diretamente na interface), estado de onboarding/tour guiado, fila de sincronização e registros operacionais locais;",
+        "IndexedDB e persistência local de sessão (Firebase Auth): utilizados para autenticação segura e para armazenar localmente rascunhos/consultas do Progressive Web App (PWA) em caso de ausência temporária de internet no campus;",
+        "Service Worker Cache Storage: utilizado pelo PWA para armazenar em cache recursos estáticos, pré-visualizações recentes de itens (cache localiza-recent-items-v2) e fontes tipográficas já carregadas;",
+        "Não são utilizados cookies de rastreamento publicitário, marketing comportamental ou venda de perfil a terceiros.",
       ],
     },
     {
@@ -305,11 +308,12 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
       title: "Compartilhamento de dados",
       paragraphs: [
         "O Localiza+ não comercializa, não vende e não aluga dados pessoais a terceiros sob nenhuma circunstância.",
-        "O compartilhamento ocorre unicamente com:",
+        "O compartilhamento ou tráfego técnico ocorre unicamente com:",
       ],
       bulletItems: [
-        "Provedores de infraestrutura tecnológica: Google Cloud Platform / Firebase e Vercel, na medida estritamente necessária para hospedar a aplicação, autenticar usuários e manter o banco de dados;",
-        "Canais internos de atendimento: Discord (via webhooks privados) para notificação da equipe de atendimento e suporte;",
+        "Provedores de infraestrutura tecnológica: Google Cloud Platform / Firebase (autenticação e banco Firestore), Google Gemini API (recursos auxiliares de texto/imagem quando acionados) e Vercel (hospedagem e Speed Insights), na medida necessária à operação do serviço;",
+        "Entrega de tipografia web e transporte de e-mail: Google Fonts (entrega dos arquivos de fonte Inter, Poppins e Caveat ao navegador) e provedor SMTP institucional configurado para envio de notificações e respostas de suporte;",
+        "Canais internos de atendimento: Discord (via webhooks privados) para avisos operacionais e solicitações de suporte encaminhadas à equipe;",
         "Autoridades competentes e órgãos de controle: exclusivamente mediante requisição formal, dever legal ou ordem judicial, na forma da legislação aplicável.",
       ],
     },
@@ -318,8 +322,8 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
       num: 19,
       title: "Transferência internacional de dados",
       paragraphs: [
-        "Em razão da utilização de servidores de computação em nuvem operados por empresas globais (Google LLC e Vercel Inc.), alguns dados tratados podem ser armazenados ou processados em data centers localizados fora do Brasil (notadamente nos Estados Unidos).",
-        "Tais provedores atendem a rígidos padrões internacionais de segurança da informação (como certificações ISO/IEC 27001, SOC 1/2/3) e oferecem salvaguardas contratuais e técnicas compatíveis com o Art. 33 da LGPD.",
+        "Em razão da utilização de servidores e redes de distribuição em nuvem operados por empresas globais (Google LLC — Firebase, Gemini e Google Fonts — além de Vercel Inc. e Discord Inc.), dados operacionais e requisições técnicas podem trafegar ou ser processados em data centers localizados fora do Brasil (notadamente nos Estados Unidos).",
+        "Tais provedores adotam padrões internacionais reconhecidos de segurança da informação (como certificações ISO/IEC 27001 e SOC 1/2/3) e salvaguardas compatíveis com o Art. 33 da LGPD.",
       ],
     },
     {
@@ -345,9 +349,9 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
         "Os dados pessoais serão conservados pelo período estritamente necessário para cumprir as finalidades para as quais foram coletados:",
       ],
       bulletItems: [
-        "Contas de usuários: mantidas enquanto o cadastro estiver ativo ou pelo período correspondente ao vínculo acadêmico/institucional com o IFPR;",
-        "Registros de achados, perdidos e termos de devolução: conservados pelo prazo necessário à prestação de contas, auditoria interna e registro histórico patrimonial do campus, após o qual poderão ser anonimizados ou descartados de forma segura;",
-        "Registros de segurança e logs: mantidos pelo tempo necessário para averiguação de incidentes e auditoria técnica.",
+        "Contas de usuários: mantidas enquanto o cadastro estiver ativo no sistema ou até solicitação formal de eliminação/encerramento pelo titular, ressalvadas hipóteses legais de guarda obrigatória;",
+        "Guarda física de objetos não reclamados e registros correlatos: conforme o regulamento adotado pelo campus, os pertences físicos não procurados permanecem sob custódia por até 90 dias antes de encaminhamento para doação ou descarte sustentável; os registros digitais de devolução (/item_return_records) e históricos de custódia são conservados pelo período necessário à prestação de contas e auditoria patrimonial institucional;",
+        "Registros de segurança, suporte e métricas agregadas: mantidos em coleções administrativas protegidas pelo prazo necessário à apuração de incidentes, resposta a protocolos de atendimento e auditoria técnica, podendo ser anonimizados ou expurgados mediante revisão administrativa.",
       ],
     },
     {
@@ -382,14 +386,15 @@ export const PRIVACY_POLICY_DATA: LegalDocumentData = {
       num: 24,
       title: "Como solicitar o exercício dos direitos",
       paragraphs: [
-        "Para exercer qualquer um dos seus direitos previstos na LGPD, o titular de dados ou seu responsável legal pode enviar uma solicitação formal pelos canais indicados abaixo, informando seu nome completo, vínculo institucional e a descrição clara da solicitação:",
+        "O titular pode revisar e atualizar diretamente seus dados cadastrais básicos (nome, curso/setor, matrícula e telefone) na área Meu Perfil (/perfil), bem como limpar seu histórico local de buscas ou revogar notificações no navegador. Para exercer os demais direitos previstos no Art. 18 da LGPD (acesso integral, anonimização, bloqueio ou eliminação definitiva de conta e dados não vinculados a dever legal de guarda), envie uma solicitação formal pelos canais abaixo informando nome completo, vínculo institucional e descrição clara do pedido:",
       ],
       infoCards: [
         { label: "E-mail geral do projeto", value: "localizamais0@gmail.com" },
         { label: "Contato de privacidade do projeto", value: "paulocauan39@gmail.com" },
+        { label: "Central de Suporte in-app", value: "Formulário em /suporte (Suporte & Atendimento)" },
       ],
       paragraphsAfter: [
-        "As solicitações serão apreciadas e respondidas dentro dos prazos legais aplicáveis.",
+        "As solicitações serão analisadas pela equipe gestora do projeto e encaminhadas em conformidade com os prazos previstos na Lei nº 13.709/2018.",
       ],
     },
     {
@@ -477,7 +482,7 @@ export const TERMS_OF_USE_DATA: LegalDocumentData = {
   campus: "Campus Ivaiporã",
   project: "Projeto InovaIF",
   address: "Rua Max Arthur Greipel, nº 505 – Parque Industrial, Ivaiporã – PR, CEP 86873-400",
-  lastUpdated: "18 de agosto de 2026",
+  lastUpdated: "31 de dezembro de 2026",
   contactEmail: "localizamais0@gmail.com",
   summary:
     "Regras, diretrizes, direitos, responsabilidades e condições gerais aplicáveis ao uso da plataforma Localiza+ no âmbito do Instituto Federal do Paraná (IFPR) – Campus Ivaiporã.",
@@ -579,7 +584,7 @@ export const TERMS_OF_USE_DATA: LegalDocumentData = {
           title: "Diretrizes Obrigatórias de Reivindicação",
           text: "O cadastro de uma reivindicação na plataforma não constitui prova definitiva de propriedade. Correspondências automáticas ou apontamentos gerados por inteligência artificial não autorizam a entrega imediata sem prévia validação humana.",
           subtext:
-            "A entrega física do objeto requer a apresentação de documento de identificação pessoal, confirmação de características particulares do bem e assinatura/registro no termo de devolução institucional. Informações do processo de devolução (nome do recebedor, data, matrícula/documento e servidor responsável) são registradas para fins de auditoria e segurança patrimonial.",
+            "A entrega física do objeto requer a apresentação de documento de identificação pessoal, confirmação de características particulares do bem e assinatura/registro no termo de devolução institucional. Informações do processo de devolução (nome do recebedor, data, matrícula/documento opcional e servidor responsável) são registradas em coleção restrita (/item_return_records) exclusivamente para fins de auditoria e segurança patrimonial, respeitando o prazo de custódia institucional de até 90 dias para itens não reclamados.",
         },
       ],
     },
@@ -662,8 +667,9 @@ export const TERMS_OF_USE_DATA: LegalDocumentData = {
       bulletItems: [
         "Google Firebase (Firebase Authentication, Cloud Firestore e Firebase Cloud Messaging);",
         "Google Gemini API (processamento de inteligência artificial assistiva);",
-        "Vercel & Google Cloud Run (hospedagem de aplicações, telemetria agregada e execução de rotas de backend);",
-        "Discord Webhooks (notificações internas de novos achados e perdas para canais operacionais restritos da equipe).",
+        "Vercel & Google Cloud Run (hospedagem da aplicação, Vercel Speed Insights e execução de rotas de backend);",
+        "Google Fonts (carregamento de tipografia web Inter, Poppins e Caveat) e provedor SMTP (envio de e-mails transacionais e respostas de suporte);",
+        "Discord Webhooks (notificações internas de novos achados, perdas e chamados de suporte para canais operacionais restritos da equipe).",
       ],
       callouts: [
         {

@@ -6,6 +6,7 @@ import {
   resolveFirebaseServiceAccountFromEnv,
   verifyServerlessCallerAccess,
 } from "../_lib/firebaseAdmin.js";
+import { applyEndpointCorsPolicy } from "../_lib/corsPolicy.js";
 
 function maskEmail(email: string | undefined): string | null {
   const clean = (email || "").trim();
@@ -60,13 +61,21 @@ export function buildFirebaseAdminEnvDiagnostic(): {
 }
 
 export default async function handler(req: any, res: any) {
-  // CORS Headers
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
+  const corsResult = applyEndpointCorsPolicy(req, res, {
+    policyClass: "ADMIN_SENSITIVE",
+    methods: "GET, OPTIONS",
+  });
+
+  if (!corsResult.allowed) {
+    return res.status(corsResult.statusCode || 403).json({
+      success: false,
+      error: corsResult.error || "Origem não autorizada.",
+      code: corsResult.code || "CORS_ORIGIN_FORBIDDEN",
+    });
+  }
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   // Mandatory Admin RBAC Authentication

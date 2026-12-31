@@ -4,6 +4,8 @@ import {
   getAdminFirestore,
   verifyServerlessCallerAccess,
 } from "../_lib/firebaseAdmin.js";
+import { applyEndpointCorsPolicy } from "../_lib/corsPolicy.js";
+import { hashTechnicalId, redactEmailForLog, redactLogMessage } from "../_lib/logRedaction.js";
 
 async function parseBody(req: any): Promise<any> {
   if (req.body) {
@@ -33,13 +35,21 @@ async function parseBody(req: any): Promise<any> {
 }
 
 export default async function handler(req: any, res: any) {
-  // CORS Headers
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
+  const corsResult = applyEndpointCorsPolicy(req, res, {
+    policyClass: "ADMIN_SENSITIVE",
+    methods: "POST, OPTIONS",
+  });
+
+  if (!corsResult.allowed) {
+    return res.status(corsResult.statusCode || 403).json({
+      success: false,
+      error: corsResult.error || "Origem não autorizada.",
+      code: corsResult.code || "CORS_ORIGIN_FORBIDDEN",
+    });
+  }
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {
@@ -129,7 +139,10 @@ export default async function handler(req: any, res: any) {
       const callerAccess = await verifyServerlessCallerAccess(adminFirestore, decoded);
       isAdmin = callerAccess.isAdmin;
     } catch (tokenVerifyErr: any) {
-      console.warn(`[Admin Delete User Security] verifyIdToken falhou na validação de assinatura:`, tokenVerifyErr?.message || tokenVerifyErr);
+      console.warn(
+        `[Admin Delete User Security] verifyIdToken falhou na validação de assinatura:`,
+        redactLogMessage(tokenVerifyErr?.message || tokenVerifyErr)
+      );
       return res.status(401).json({
         success: false,
         error: "Token de autenticação inválido ou expirado. Assinatura não verificada.",
@@ -152,14 +165,18 @@ export default async function handler(req: any, res: any) {
     // STAGE 4: AUTH_CHECK_OK
     // ----------------------------------------------------
     currentStage = "AUTH_CHECK_OK";
-    console.log(`[Admin Delete User] [STAGE: AUTH_CHECK_OK] Usuário autenticado: UID ${adminUid} (${adminEmail})`);
+    console.log(
+      `[Admin Delete User] [STAGE: AUTH_CHECK_OK] Usuário autenticado: ${hashTechnicalId(adminUid, "uid")} (${redactEmailForLog(adminEmail)})`
+    );
 
     // ----------------------------------------------------
     // STAGE 5: ADMIN_CHECK_START
     // ----------------------------------------------------
     currentStage = "ADMIN_CHECK_START";
     if (!isAdmin) {
-      console.warn(`[Admin Delete User] [STAGE: ADMIN_CHECK_START] Acesso negado: UID ${adminUid} não possui perfil ADMIN.`);
+      console.warn(
+        `[Admin Delete User] [STAGE: ADMIN_CHECK_START] Acesso negado: ${hashTechnicalId(adminUid, "uid")} não possui perfil ADMIN.`
+      );
       return res.status(403).json({
         success: false,
         error: "Acesso negado. Apenas administradores autorizados do IFPR podem executar esta operação.",
@@ -192,7 +209,9 @@ export default async function handler(req: any, res: any) {
 
     // Guard: Administrator cannot delete their own account
     if (cleanTargetId === adminUid) {
-      console.warn(`[Admin Delete User] [STAGE: TARGET_UID_VALIDATED] Tentativa de autoexclusão bloqueada para: ${cleanTargetId}`);
+      console.warn(
+        `[Admin Delete User] [STAGE: TARGET_UID_VALIDATED] Tentativa de autoexclusão bloqueada para ${hashTechnicalId(cleanTargetId, "uid")}`
+      );
       return res.status(403).json({
         success: false,
         error: "Operação não permitida: um administrador não pode excluir a própria conta.",
@@ -201,7 +220,9 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    console.log(`[Admin Delete User] [STAGE: TARGET_UID_VALIDATED] targetUserId validado com sucesso: ${cleanTargetId}`);
+    console.log(
+      `[Admin Delete User] [STAGE: TARGET_UID_VALIDATED] Alvo validado: ${hashTechnicalId(cleanTargetId, "uid")}`
+    );
 
     // Verify user exists in Firebase Auth before deletion
     let targetEmail = "";
@@ -221,7 +242,10 @@ export default async function handler(req: any, res: any) {
           targetStatus = uData?.status || "active";
         }
       } catch (fsReadErr: any) {
-        console.warn(`[Admin Delete User Warning] Falha na leitura preliminar do Firestore:`, fsReadErr?.message);
+        console.warn(
+          `[Admin Delete User Warning] Falha na leitura preliminar do Firestore:`,
+          redactLogMessage(fsReadErr?.message || fsReadErr)
+        );
       }
     }
 
@@ -232,12 +256,19 @@ export default async function handler(req: any, res: any) {
       authUserExists = true;
       if (!targetEmail) targetEmail = fbUser.email || "";
       if (!targetName) targetName = fbUser.displayName || targetEmail.split("@")[0] || cleanTargetId;
-      console.log(`[Admin Delete User] Usuário localizado no Firebase Authentication: ${cleanTargetId} (${targetEmail})`);
+      console.log(
+        `[Admin Delete User] Usuário localizado no Firebase Authentication: ${hashTechnicalId(cleanTargetId, "uid")} (${redactEmailForLog(targetEmail)})`
+      );
     } catch (getUserErr: any) {
       if (getUserErr?.code === "auth/user-not-found") {
-        console.warn(`[Admin Delete User] Usuário ${cleanTargetId} não consta no Firebase Auth (ou já removido). Continuando remoção no Firestore.`);
+        console.warn(
+          `[Admin Delete User] Alvo ${hashTechnicalId(cleanTargetId, "uid")} não consta no Firebase Auth. Continuando remoção no Firestore.`
+        );
       } else {
-        console.warn(`[Admin Delete User Warning] Erro ao consultar usuário no Auth:`, getUserErr?.message);
+        console.warn(
+          `[Admin Delete User Warning] Erro ao consultar usuário no Auth:`,
+          redactLogMessage(getUserErr?.message)
+        );
       }
     }
 
@@ -250,21 +281,25 @@ export default async function handler(req: any, res: any) {
     let authErrorDetail: string | null = null;
 
     if (authUserExists) {
-      console.log(`[Admin Delete User] [STAGE: AUTH_DELETE_START] Excluindo UID ${cleanTargetId} do Firebase Auth...`);
+      console.log(
+        `[Admin Delete User] [STAGE: AUTH_DELETE_START] Excluindo ${hashTechnicalId(cleanTargetId, "uid")} do Firebase Auth...`
+      );
       try {
         await adminAuth.deleteUser(cleanTargetId);
         authDeleted = true;
       } catch (delErr: any) {
         authErrorCode = delErr?.code || "auth/unknown";
-        authErrorDetail = delErr?.message || String(delErr);
+        authErrorDetail = redactLogMessage(delErr?.message || delErr);
         if (delErr?.code === "auth/user-not-found") {
-          console.log(`[Admin Delete User] Usuário ${cleanTargetId} já não constava no Firebase Auth.`);
+          console.log(
+            `[Admin Delete User] Alvo ${hashTechnicalId(cleanTargetId, "uid")} já não constava no Firebase Auth.`
+          );
           authDeleted = true;
         } else {
           console.error(`[Admin Delete User Error] [STAGE: AUTH_DELETE_START]`, {
             code: authErrorCode,
             message: authErrorDetail,
-            targetUserId: cleanTargetId,
+            targetTag: hashTechnicalId(cleanTargetId, "uid"),
           });
           return res.status(500).json({
             error: "Não foi possível excluir a conta no Firebase Authentication.",
@@ -281,24 +316,30 @@ export default async function handler(req: any, res: any) {
     // STAGE 11: AUTH_DELETE_OK
     // ----------------------------------------------------
     currentStage = "AUTH_DELETE_OK";
-    console.log(`[Admin Delete User] [STAGE: AUTH_DELETE_OK] Usuário ${cleanTargetId} excluído do Firebase Auth.`);
+    console.log(
+      `[Admin Delete User] [STAGE: AUTH_DELETE_OK] Alvo ${hashTechnicalId(cleanTargetId, "uid")} excluído do Firebase Auth.`
+    );
 
     // ----------------------------------------------------
     // STAGE 12: FIRESTORE_CLEANUP_START
     // ----------------------------------------------------
     currentStage = "FIRESTORE_CLEANUP_START";
-    console.log(`[Admin Delete User] [STAGE: FIRESTORE_CLEANUP_START] Removendo documento /users/${cleanTargetId}...`);
+    console.log(
+      `[Admin Delete User] [STAGE: FIRESTORE_CLEANUP_START] Removendo documento de perfil ${hashTechnicalId(cleanTargetId, "uid")}...`
+    );
 
     let firestoreDeleted = false;
     if (adminFirestore) {
       try {
         await adminFirestore.collection("users").doc(cleanTargetId).delete();
         firestoreDeleted = true;
-        console.log(`[Admin Delete User] Documento /users/${cleanTargetId} removido do Firestore.`);
+        console.log(
+          `[Admin Delete User] Perfil ${hashTechnicalId(cleanTargetId, "uid")} removido do Firestore.`
+        );
       } catch (fsErr: any) {
         console.error(`[Admin Delete User Warning] [STAGE: FIRESTORE_CLEANUP_START] Falha ao remover doc do usuário:`, {
           code: fsErr?.code,
-          message: fsErr?.message,
+          message: redactLogMessage(fsErr?.message),
         });
       }
 
@@ -315,7 +356,10 @@ export default async function handler(req: any, res: any) {
           console.log(`[Admin Delete User] ${notifs.size} notificações privadas removidas.`);
         }
       } catch (notifErr: any) {
-        console.warn(`[Admin Delete User Warning] Falha ao limpar notificações privadas:`, notifErr?.message);
+        console.warn(
+          `[Admin Delete User Warning] Falha ao limpar notificações privadas:`,
+          redactLogMessage(notifErr?.message)
+        );
       }
     }
 
@@ -325,7 +369,7 @@ export default async function handler(req: any, res: any) {
     if (!firestoreDeleted) {
       currentStage = "FIRESTORE_CLEANUP_FAILED";
       console.error(`[Admin Delete User Inconsistency] [STAGE: FIRESTORE_CLEANUP_FAILED] Auth foi excluído, mas o perfil no Firestore falhou ao ser removido:`, {
-        targetUserId: cleanTargetId,
+        targetTag: hashTechnicalId(cleanTargetId, "uid"),
         authDeleted,
         firestoreDeleted,
       });
@@ -353,7 +397,10 @@ export default async function handler(req: any, res: any) {
             immutable: true,
           });
         } catch (auditErr: any) {
-          console.warn(`[Admin Delete User Warning] Falha ao persistir auditoria de inconsistência:`, auditErr?.message);
+          console.warn(
+            `[Admin Delete User Warning] Falha ao persistir auditoria de inconsistência:`,
+            redactLogMessage(auditErr?.message || auditErr)
+          );
         }
       }
 
@@ -413,7 +460,10 @@ export default async function handler(req: any, res: any) {
           timestamp: nowIso,
         });
       } catch (auditErr: any) {
-        console.warn(`[Admin Delete User Warning] [STAGE: AUDIT_START] Falha secundária ao persistir auditoria:`, auditErr?.message);
+        console.warn(
+          `[Admin Delete User Warning] [STAGE: AUDIT_START] Falha secundária ao persistir auditoria:`,
+          redactLogMessage(auditErr?.message || auditErr)
+        );
       }
     }
 
@@ -427,7 +477,9 @@ export default async function handler(req: any, res: any) {
     // STAGE 16: DELETE_USER_SUCCESS
     // ----------------------------------------------------
     currentStage = "DELETE_USER_SUCCESS";
-    console.log(`[Admin Delete User] [STAGE: DELETE_USER_SUCCESS] Operação finalizada com sucesso para ${cleanTargetId}.`);
+    console.log(
+      `[Admin Delete User] [STAGE: DELETE_USER_SUCCESS] Operação finalizada com sucesso para ${hashTechnicalId(cleanTargetId, "uid")}.`
+    );
 
     return res.status(200).json({
       success: true,
@@ -441,9 +493,8 @@ export default async function handler(req: any, res: any) {
     console.error(`[Admin Delete User Fatal Error] [STAGE: ${currentStage}] Exceção não tratada capturada:`, {
       stage: currentStage,
       errorName: fatalErr?.name || "Error",
-      errorMessage: fatalErr?.message || String(fatalErr),
+      errorMessage: redactLogMessage(fatalErr?.message || fatalErr),
       errorCode: fatalErr?.code || "UNHANDLED_EXCEPTION",
-      stack: fatalErr?.stack,
     });
 
     if (!res.headersSent) {

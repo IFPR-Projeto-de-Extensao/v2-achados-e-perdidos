@@ -86,7 +86,7 @@ export const DEFAULT_GUEST_USER: User = {
   role: "ALUNO",
   courseOrDept: "Comunidade IFPR Campus Ivaiporã",
   registrationNumber: "00000000",
-  avatarUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80",
+  avatarUrl: "/avatar-placeholder.svg",
 };
 
 /**

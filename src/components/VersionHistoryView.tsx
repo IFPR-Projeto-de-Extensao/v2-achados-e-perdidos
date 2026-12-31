@@ -732,11 +732,13 @@ ${tr(
                   }`}
                 >
                   {/* Version Milestone Header */}
-                  <div
-                    onClick={() => toggleVersion(version.version)}
-                    className="p-5 sm:p-6 cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-b from-transparent to-neutral-50/50 dark:to-neutral-900/30"
-                  >
-                    <div className="flex items-start space-x-3.5">
+                  <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-b from-transparent to-neutral-50/50 dark:to-neutral-900/30">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleVersion(version.version)}
+                      className="flex items-start space-x-3.5 text-left flex-1 min-w-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
+                    >
                       <div
                         className={`p-3 rounded-2xl font-mono text-sm font-black text-white shadow-xs ${
                           version.isCurrent
@@ -787,7 +789,7 @@ ${tr(
                           </span>
                         </div>
                       </div>
-                    </div>
+                    </button>
 
                     {/* Summary badges and toggle */}
                     <div className="flex items-center space-x-3 self-end md:self-center">
@@ -825,8 +827,10 @@ ${tr(
 
                       <button
                         type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleVersion(version.version)}
                         aria-label={isExpanded ? tr("Recolher versão", "Collapse version") : tr("Expandir versão", "Expand version")}
-                        className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer"
+                        className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
                       >
                         {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                       </button>
@@ -964,11 +968,13 @@ ${tr(
                 }`}
               >
                 {/* Version Card Header */}
-                <div
-                  onClick={() => toggleVersion(version.version)}
-                  className="p-5 sm:p-6 cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-b from-transparent to-neutral-50/50 dark:to-neutral-900/30"
-                >
-                  <div className="flex items-start space-x-3.5">
+                <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-b from-transparent to-neutral-50/50 dark:to-neutral-900/30">
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleVersion(version.version)}
+                    className="flex items-start space-x-3.5 text-left flex-1 min-w-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
+                  >
                     <div
                       className={`p-3 rounded-2xl font-mono text-sm font-black text-white shadow-xs ${
                         version.isCurrent
@@ -1019,7 +1025,7 @@ ${tr(
                         </span>
                       </div>
                     </div>
-                  </div>
+                  </button>
 
                   {/* Summary badges and toggle */}
                   <div className="flex items-center space-x-3 self-end md:self-center">
@@ -1057,8 +1063,10 @@ ${tr(
 
                     <button
                       type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleVersion(version.version)}
                       aria-label={isExpanded ? tr("Recolher versão", "Collapse version") : tr("Expandir versão", "Expand version")}
-                      className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300"
+                      className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
                     >
                       {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                     </button>

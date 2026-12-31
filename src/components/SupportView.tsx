@@ -70,6 +70,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const [feedbackResult, setFeedbackResult] = useState<SupportFeedbackResponse | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [feedbackIncludeDiagnostics, setFeedbackIncludeDiagnostics] = useState(false);
 
   // Bug form state
   const [bugTitle, setBugTitle] = useState("");
@@ -82,6 +83,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
   const [bugSubmitted, setBugSubmitted] = useState(false);
   const [bugResult, setBugResult] = useState<SupportFeedbackResponse | null>(null);
   const [bugError, setBugError] = useState<string | null>(null);
+  const [bugIncludeDiagnostics, setBugIncludeDiagnostics] = useState(false);
 
   // FAQ Accordion
   const [expandedFaq, setExpandedFaq] = useState<number | null>(0);
@@ -157,12 +159,12 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
     try {
       const result = await submitSupportFeedback({
         name: (feedbackSenderName || currentUser.name || L("Membro da Comunidade", "Community Member")).trim(),
-        email: (feedbackSenderEmail || currentUser.email || "localizamais0@gmail.com").trim(),
+        email: (feedbackSenderEmail || currentUser.email || "").trim(),
         category: "FEEDBACK",
         subject: `[Feedback] ${feedbackCategory} - Avaliação: ${feedbackRating} estrelas`,
         message: feedbackMessage.trim(),
         priority: "MEDIA",
-        includeDiagnostics: true,
+        includeDiagnostics: feedbackIncludeDiagnostics,
         userId: currentUser?.id,
         userRole: currentUser?.role,
       });
@@ -257,12 +259,12 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
 
       const result = await submitSupportFeedback({
         name: (feedbackSenderName || currentUser.name || L("Membro da Comunidade", "Community Member")).trim(),
-        email: (feedbackSenderEmail || currentUser.email || "localizamais0@gmail.com").trim(),
+        email: (feedbackSenderEmail || currentUser.email || "").trim(),
         category: "BUG_REPORT",
         subject: `[Bug Report] ${bugTitle.trim()}`,
         message: detailedReport,
         priority: priorityMapping,
-        includeDiagnostics: true,
+        includeDiagnostics: bugIncludeDiagnostics,
         userId: currentUser?.id,
         userRole: currentUser?.role,
       });
@@ -333,15 +335,18 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
         <h1 className="text-2xl sm:text-3xl font-black text-neutral-900 dark:text-white tracking-tight">
           {t("supportTitle")}
         </h1>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+        <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
           {t("supportSubtitle")}
         </p>
 
         {/* Navigation Tabs Bar */}
-        <div className="flex flex-wrap items-center gap-2 pt-6 border-t border-neutral-100 dark:border-neutral-800 mt-6">
+        <div role="tablist" aria-label={L("Canais de suporte", "Support channels")} className="flex flex-wrap items-center gap-2 pt-6 border-t border-neutral-100 dark:border-neutral-800 mt-6">
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "faq"}
             onClick={() => handleTabChange("faq")}
-            className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center space-x-2 ${
+            className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
               activeTab === "faq"
                 ? "bg-[#00843D] text-white shadow-md shadow-[#00843D]/20"
                 : "bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700"
@@ -352,8 +357,11 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "feedback"}
             onClick={() => handleTabChange("feedback")}
-            className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center space-x-2 ${
+            className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
               activeTab === "feedback"
                 ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
                 : "bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700"
@@ -364,8 +372,11 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "bug"}
             onClick={() => handleTabChange("bug")}
-            className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center space-x-2 ${
+            className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
               activeTab === "bug"
                 ? "bg-red-600 text-white shadow-md shadow-red-600/20"
                 : "bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700"
@@ -413,10 +424,13 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
                 <MapPin className="w-5 h-5" />
               </div>
               <h4 className="text-xs font-bold text-neutral-900 dark:text-white">
-                {L("Secretaria do Campus", "Campus Secretariat")}
+                {L("Portaria, SEPAE e SEBAC", "Main Gate, SEPAE & SEBAC")}
               </h4>
-              <p className="text-xs text-neutral-500 leading-relaxed">
-                {L("Bloco Administrativo, IFPR Campus Ivaiporã - Rodovia PR-466.", "Administrative Block, IFPR Ivaiporã Campus - PR-466 Highway.")}
+              <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                {L(
+                  "IFPR Campus Ivaiporã — Rua Max Arthur Greipel, nº 505 – Parque Industrial (acesso Rodovia PR-466), Ivaiporã – PR.",
+                  "IFPR Ivaiporã Campus — Rua Max Arthur Greipel, 505 – Parque Industrial (PR-466 access), Ivaiporã – PR."
+                )}
               </p>
             </div>
 
@@ -425,10 +439,13 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
                 <Clock className="w-5 h-5" />
               </div>
               <h4 className="text-xs font-bold text-neutral-900 dark:text-white">
-                {L("Horário de Atendimento", "Office Hours")}
+                {L("Horário e Telefone", "Hours & Phone")}
               </h4>
-              <p className="text-xs text-neutral-500 leading-relaxed">
-                {L("Segunda a Sexta-feira, das 07:30 às 22:30 (Dias letivos).", "Monday to Friday, 07:30 to 22:30 (School days).")}
+              <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                {L(
+                  "Segunda a sexta-feira, das 07h às 22h (dias letivos). Telefone institucional: (43) 3126-9400.",
+                  "Monday to Friday, 07:00 to 22:00 (school days). Campus phone: (43) 3126-9400."
+                )}
               </p>
             </div>
 
@@ -439,7 +456,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
               <h4 className="text-xs font-bold text-neutral-900 dark:text-white">
                 {L("Contato por E-mail", "Email Contact")}
               </h4>
-              <p className="text-xs text-neutral-500 leading-relaxed font-mono">
+              <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed font-mono">
                 localizamais0@gmail.com
               </p>
             </div>
@@ -489,16 +506,19 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
                     className="rounded-2xl border border-neutral-200 dark:border-neutral-800 overflow-hidden transition-colors"
                   >
                     <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-controls={`support-faq-panel-${idx}`}
                       onClick={() => setExpandedFaq(isOpen ? null : idx)}
-                      className="w-full p-4 text-left font-bold text-xs sm:text-sm text-neutral-900 dark:text-white hover:bg-neutral-50 dark:hover:bg-neutral-800/50 flex items-center justify-between transition-colors"
+                      className="w-full p-4 text-left font-bold text-xs sm:text-sm text-neutral-900 dark:text-white hover:bg-neutral-50 dark:hover:bg-neutral-800/50 flex items-center justify-between transition-colors cursor-pointer"
                     >
                       <span>{faq.q}</span>
-                      <span className="text-neutral-400 font-black text-base ml-2">
+                      <span aria-hidden="true" className="text-neutral-400 font-black text-base ml-2">
                         {isOpen ? "−" : "+"}
                       </span>
                     </button>
                     {isOpen && (
-                      <div className="px-4 pb-4 pt-1 text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed bg-neutral-50/50 dark:bg-neutral-800/30 border-t border-neutral-100 dark:border-neutral-800">
+                      <div id={`support-faq-panel-${idx}`} className="px-4 pb-4 pt-1 text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed bg-neutral-50/50 dark:bg-neutral-800/30 border-t border-neutral-100 dark:border-neutral-800">
                         {faq.a}
                       </div>
                     )}
@@ -518,7 +538,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
               <MessageSquare className="w-5 h-5 text-purple-600" />
               <span>{L("Enviar Sugestão ou Avaliação", "Send Suggestion or Feedback")}</span>
             </h3>
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-neutral-600 dark:text-neutral-400">
               {L(
                 "Sua opinião ajuda a aprimorar o sistema de achados e perdidos do IFPR.",
                 "Your feedback helps improve the IFPR Lost & Found system."
@@ -567,13 +587,14 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
                 </span>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   setFeedbackSubmitted(false);
                   setFeedbackResult(null);
                   setFeedbackError(null);
                   setFeedbackMessage("");
                 }}
-                className="mt-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs"
+                className="mt-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs cursor-pointer"
               >
                 {L("Enviar Outra Sugestão", "Send More Feedback")}
               </button>
@@ -581,13 +602,13 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
           ) : (
             <form onSubmit={handleSubmitFeedback} className="space-y-4">
               {feedbackError && (
-                <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 space-y-1.5">
+                <div id="support-feedback-error" role="alert" className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 space-y-1.5">
                   <div className="font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>{L("Falha ao enviar sugestão", "Failed to send feedback")}</span>
                   </div>
                   <p>{feedbackError}</p>
-                  <p className="text-[11px]">
+                  <p className="text-xs">
                     {L("Canal alternativo:", "Alternative channel:")}{" "}
                     <a href="mailto:localizamais0@gmail.com" className="underline font-semibold">
                       localizamais0@gmail.com
@@ -596,26 +617,28 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
                 </div>
               )}
               {/* Rating 1-5 Stars */}
-              <div>
-                <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-2">
+              <fieldset>
+                <legend className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-2">
                   {L("Como você avalia sua experiência geral no sistema?", "How would you rate your overall experience?")}
-                </label>
+                </legend>
                 <div className="flex items-center space-x-2">
                   {[1, 2, 3, 4, 5].map((star) => (
                     <button
                       key={star}
                       type="button"
+                      aria-label={L(`Avaliar com ${star} ${star === 1 ? "estrela" : "estrelas"}`, `Rate ${star} ${star === 1 ? "star" : "stars"}`)}
+                      aria-pressed={feedbackRating === star}
                       onClick={() => setFeedbackRating(star)}
-                      className={`p-2 rounded-xl border transition-all ${
+                      className={`p-2 rounded-xl border transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-purple-600 ${
                         feedbackRating >= star
-                          ? "bg-amber-500 text-white border-amber-500 shadow-xs"
-                          : "bg-neutral-100 dark:bg-neutral-800 text-neutral-400 border-neutral-200 dark:border-neutral-700"
+                          ? "bg-amber-400 text-slate-900 border-amber-500 shadow-xs"
+                          : "bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700"
                       }`}
                     >
-                      <Star className="w-5 h-5 fill-current" />
+                      <Star className="w-5 h-5 fill-current" aria-hidden="true" />
                     </button>
                   ))}
-                  <span className="text-xs font-bold text-neutral-500 ml-2">
+                  <span className="text-xs font-bold text-neutral-600 dark:text-neutral-300 ml-2">
                     {feedbackRating === 5
                       ? L("Excelente (5/5)", "Excellent (5/5)")
                       : feedbackRating === 4
@@ -625,17 +648,18 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
                       : L("Precisa Melhorar", "Needs Improvement")}
                   </span>
                 </div>
-              </div>
+              </fieldset>
 
               {/* Category */}
               <div>
-                <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                <label htmlFor="support-feedback-category" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                   {L("Categoria da Sugestão", "Feedback Category")}
                 </label>
                 <select
+                  id="support-feedback-category"
                   value={feedbackCategory}
                   onChange={(e) => setFeedbackCategory(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus-visible:ring-2 focus-visible:ring-purple-600"
                 >
                   <option value="USABILIDADE">{L("Facilidade de Uso / Interface", "Usability / Interface")}</option>
                   <option value="NOVA_FUNCIONALIDADE">{L("Sugestão de Nova Funcionalidade", "New Feature Suggestion")}</option>
@@ -646,53 +670,89 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
 
               {/* Message */}
               <div>
-                <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                <label htmlFor="support-feedback-message" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                   {L("Sua Mensagem / Sugestão *", "Your Message / Suggestion *")}
                 </label>
                 <textarea
+                  id="support-feedback-message"
                   rows={4}
                   required
+                  aria-describedby={feedbackError ? "support-feedback-error" : undefined}
                   value={feedbackMessage}
                   onChange={(e) => setFeedbackMessage(e.target.value)}
                   placeholder={L(
                     "Conte-nos o que você achou, o que funcionou bem ou o que poderíamos melhorar...",
                     "Tell us what you think, what worked well, or what we could improve..."
                   )}
-                  className="w-full p-3.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 focus:border-purple-500 focus:outline-none text-neutral-900 dark:text-white"
+                  className="w-full p-3.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 focus:border-purple-600 focus-visible:ring-2 focus-visible:ring-purple-600 focus:outline-none text-neutral-900 dark:text-white"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                  <label htmlFor="support-feedback-name" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                     {L("Seu Nome (Opcional)", "Your Name (Optional)")}
                   </label>
                   <input
+                    id="support-feedback-name"
                     type="text"
                     value={feedbackSenderName}
                     onChange={(e) => setFeedbackSenderName(e.target.value)}
                     placeholder={L("Seu nome", "Your name")}
-                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white"
+                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus-visible:ring-2 focus-visible:ring-purple-600"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                  <label htmlFor="support-feedback-email" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                     {L("Seu E-mail (Opcional)", "Your Email (Optional)")}
                   </label>
                   <input
+                    id="support-feedback-email"
                     type="email"
                     value={feedbackSenderEmail}
                     onChange={(e) => setFeedbackSenderEmail(e.target.value)}
                     placeholder={L("seu.email@ifpr.edu.br", "your.email@ifpr.edu.br")}
-                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white"
+                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus-visible:ring-2 focus-visible:ring-purple-600"
                   />
                 </div>
+              </div>
+
+              <div className="space-y-2.5 rounded-2xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 p-3.5">
+                <label htmlFor="support-feedback-diagnostics" className="flex items-start gap-2.5 text-xs text-neutral-700 dark:text-neutral-300 cursor-pointer">
+                  <input
+                    id="support-feedback-diagnostics"
+                    type="checkbox"
+                    checked={feedbackIncludeDiagnostics}
+                    onChange={(e) => setFeedbackIncludeDiagnostics(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded text-purple-600 focus:ring-purple-600 border-neutral-300 dark:border-neutral-600"
+                  />
+                  <span>
+                    {L(
+                      "Incluir dados técnicos do dispositivo (resolução de tela, status online, idioma e rota atual) para apoiar a análise.",
+                      "Include basic device technical diagnostics (screen resolution, online status, language, and current route) to help review."
+                    )}
+                  </span>
+                </label>
+                <p className="text-[11px] text-neutral-600 dark:text-neutral-400 pl-6 leading-relaxed">
+                  {L(
+                    "As informações enviadas são encaminhadas à equipe de suporte via e-mail SMTP, canal restrito no Discord e registro de protocolo conforme a ",
+                    "Submitted details are routed to the support team via SMTP email, restricted Discord channel, and ticket log under our "
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navigate("/politica-de-privacidade")}
+                    className="font-semibold text-[#16845B] dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    {L("Política de Privacidade", "Privacy Policy")}
+                  </button>
+                  .
+                </p>
               </div>
 
               <button
                 type="submit"
                 disabled={isSubmittingFeedback}
-                className="w-full py-3.5 rounded-2xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-black text-xs shadow-md transition-all flex items-center justify-center space-x-2"
+                className="w-full py-3.5 rounded-2xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-black text-xs shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
               >
                 <Send className="w-4 h-4" />
                 <span>{isSubmittingFeedback ? L("Enviando...", "Sending...") : t("sendFeedback")}</span>
@@ -710,7 +770,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
               <Bug className="w-5 h-5 text-red-600" />
               <span>{L("Relatar Erro ou Falha Técnica", "Report Error or Technical Issue")}</span>
             </h3>
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-neutral-600 dark:text-neutral-400">
               {L(
                 "Encontrou algum comportamento inesperado? Descreva o problema para que a equipe de TI possa corrigir rapidamente.",
                 "Found an unexpected behavior? Describe the issue so our IT team can fix it quickly."
@@ -759,6 +819,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
                 </span>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   setBugSubmitted(false);
                   setBugResult(null);
@@ -769,7 +830,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
                   setBugActual("");
                   setBugImageUrl("");
                 }}
-                className="mt-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs"
+                className="mt-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer"
               >
                 {L("Relatar Outro Problema", "Report Another Issue")}
               </button>
@@ -777,13 +838,13 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
           ) : (
             <form onSubmit={handleSubmitBug} className="space-y-4">
               {bugError && (
-                <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 space-y-1.5">
+                <div id="support-bug-error" role="alert" className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 space-y-1.5">
                   <div className="font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>{L("Falha ao enviar relato de erro", "Failed to submit issue report")}</span>
                   </div>
                   <p>{bugError}</p>
-                  <p className="text-[11px]">
+                  <p className="text-xs">
                     {L("Canal alternativo:", "Alternative channel:")}{" "}
                     <a href="mailto:localizamais0@gmail.com" className="underline font-semibold">
                       localizamais0@gmail.com
@@ -793,30 +854,33 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
               )}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                  <label htmlFor="support-bug-title" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                     {L("Título do Erro *", "Issue Title *")}
                   </label>
                   <input
+                    id="support-bug-title"
                     type="text"
                     required
+                    aria-describedby={bugError ? "support-bug-error" : undefined}
                     value={bugTitle}
                     onChange={(e) => setBugTitle(e.target.value)}
                     placeholder={L(
                       "Ex: Botão de gerar etiqueta QR não respondeu",
                       "E.g., Generate QR label button did not respond"
                     )}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 focus:border-red-500 focus:outline-none text-neutral-900 dark:text-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 focus:border-red-600 focus-visible:ring-2 focus-visible:ring-red-600 focus:outline-none text-neutral-900 dark:text-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                  <label htmlFor="support-bug-severity" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                     {L("Gravidade", "Severity")}
                   </label>
                   <select
+                    id="support-bug-severity"
                     value={bugSeverity}
                     onChange={(e) => setBugSeverity(e.target.value as any)}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus-visible:ring-2 focus-visible:ring-red-600"
                   >
                     <option value="BAIXA">{L("Baixa (Visual / Texto)", "Low (Visual / Text)")}</option>
                     <option value="MEDIA">{L("Média (Ação secundária)", "Medium (Secondary action)")}</option>
@@ -827,67 +891,104 @@ export const SupportView: React.FC<SupportViewProps> = ({ initialTab = "faq" }) 
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                <label htmlFor="support-bug-steps" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                   {L("Passos para Reproduzir o Erro *", "Steps to Reproduce *")}
                 </label>
                 <textarea
+                  id="support-bug-steps"
                   rows={3}
                   required
+                  aria-describedby={bugError ? "support-bug-error" : undefined}
                   value={bugSteps}
                   onChange={(e) => setBugSteps(e.target.value)}
                   placeholder={L(
                     "1. Acessei a tela de cadastro\n2. Preenchi os dados do objeto\n3. Ao clicar em Salvar, a tela ficou em branco...",
                     "1. Opened the registration page\n2. Filled out the item details\n3. Clicked Save and the screen went blank..."
                   )}
-                  className="w-full p-3.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 focus:border-red-500 focus:outline-none text-neutral-900 dark:text-white"
+                  className="w-full p-3.5 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 focus:border-red-600 focus-visible:ring-2 focus-visible:ring-red-600 focus:outline-none text-neutral-900 dark:text-white"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                  <label htmlFor="support-bug-expected" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                     {L("Comportamento Esperado (Opcional)", "Expected Behavior (Optional)")}
                   </label>
                   <input
+                    id="support-bug-expected"
                     type="text"
                     value={bugExpected}
                     onChange={(e) => setBugExpected(e.target.value)}
                     placeholder={L("O que deveria ter acontecido?", "What should have happened?")}
-                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white"
+                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus-visible:ring-2 focus-visible:ring-red-600"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                  <label htmlFor="support-bug-actual" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                     {L("Comportamento Ocorrido (Opcional)", "Actual Behavior (Optional)")}
                   </label>
                   <input
+                    id="support-bug-actual"
                     type="text"
                     value={bugActual}
                     onChange={(e) => setBugActual(e.target.value)}
                     placeholder={L("O que de fato aconteceu?", "What actually happened?")}
-                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white"
+                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus-visible:ring-2 focus-visible:ring-red-600"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                <label htmlFor="support-bug-image-url" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
                   {L("Link ou URL da Captura de Tela (Opcional)", "Screenshot Link / URL (Optional)")}
                 </label>
                 <input
+                  id="support-bug-image-url"
                   type="url"
                   value={bugImageUrl}
                   onChange={(e) => setBugImageUrl(e.target.value)}
                   placeholder="https://..."
-                  className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white"
+                  className="w-full px-3.5 py-2 rounded-xl text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus-visible:ring-2 focus-visible:ring-red-600"
                 />
+              </div>
+
+              <div className="space-y-2.5 rounded-2xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 p-3.5">
+                <label htmlFor="support-bug-diagnostics" className="flex items-start gap-2.5 text-xs text-neutral-700 dark:text-neutral-300 cursor-pointer">
+                  <input
+                    id="support-bug-diagnostics"
+                    type="checkbox"
+                    checked={bugIncludeDiagnostics}
+                    onChange={(e) => setBugIncludeDiagnostics(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded text-red-600 focus:ring-red-600 border-neutral-300 dark:border-neutral-600"
+                  />
+                  <span>
+                    {L(
+                      "Incluir dados técnicos do dispositivo (resolução de tela, status online, idioma e rota atual) para ajudar a reproduzir o erro.",
+                      "Include basic device technical diagnostics (screen resolution, online status, language, and current route) to help reproduce the issue."
+                    )}
+                  </span>
+                </label>
+                <p className="text-[11px] text-neutral-600 dark:text-neutral-400 pl-6 leading-relaxed">
+                  {L(
+                    "O relato será enviado à equipe técnica via e-mail SMTP, canal restrito no Discord e protocolo de suporte conforme a ",
+                    "This report is delivered to the technical team via SMTP email, restricted Discord channel, and support ticket under our "
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navigate("/politica-de-privacidade")}
+                    className="font-semibold text-[#16845B] dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    {L("Política de Privacidade", "Privacy Policy")}
+                  </button>
+                  .
+                </p>
               </div>
 
               <button
                 type="submit"
                 disabled={isSubmittingBug}
-                className="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-black text-xs shadow-md transition-all flex items-center justify-center space-x-2"
+                className="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-black text-xs shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
               >
                 <AlertTriangle className="w-4 h-4" />
                 <span>{isSubmittingBug ? L("Enviando...", "Sending...") : L("Registrar Relato de Erro", "Submit Issue Report")}</span>

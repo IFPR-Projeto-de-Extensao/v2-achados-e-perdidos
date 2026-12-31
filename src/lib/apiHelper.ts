@@ -136,26 +136,72 @@ export function clientAnalyzeObject(promptText: string): AIExtractedObject {
 }
 
 // Client helper for dispatching potential match notification emails
+// Server derives recipient and item details authoritatively from Firestore using item IDs.
 export async function sendMatchEmailAlert(params: {
-  targetUserId?: string;
-  targetEmail?: string;
-  matchScore: number;
-  newItem: any;
-  counterpartItem: any;
-  matchedFeatures?: string[];
-  reason?: string;
-  currentUserEmail?: string;
-  currentUserName?: string;
-}): Promise<{ success: boolean; status: string; message?: string; details?: string }> {
-  return safeFetchJson<{ success: boolean; status: string; message?: string; details?: string }>(
-    "/api/notifications/send-match-email",
-    {
+  newItemId?: string;
+  counterpartItemId?: string;
+  newItem?: { id?: string } | any;
+  counterpartItem?: { id?: string } | any;
+}): Promise<{ success: boolean; status: string; message?: string; details?: string; code?: string }> {
+  const newItemId =
+    typeof params.newItemId === "string" && params.newItemId.trim()
+      ? params.newItemId.trim()
+      : typeof params.newItem?.id === "string"
+        ? params.newItem.id.trim()
+        : "";
+  const counterpartItemId =
+    typeof params.counterpartItemId === "string" && params.counterpartItemId.trim()
+      ? params.counterpartItemId.trim()
+      : typeof params.counterpartItem?.id === "string"
+        ? params.counterpartItem.id.trim()
+        : "";
+
+  if (!newItemId || !counterpartItemId) {
+    return {
+      success: false,
+      status: "INVALID_PARAMS",
+      message: "IDs de itens ausentes para disparo de correspondência.",
+    };
+  }
+
+  try {
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      if (idToken) {
+        headers.set("Authorization", `Bearer ${idToken}`);
+      }
+    }
+
+    const res = await fetch("/api/notifications/send-match-email", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params),
-    },
-    () => ({ success: true, status: "OFFLINE_FALLBACK", message: "Alerta registrado (modo offline / fallback)." })
-  );
+      headers,
+      body: JSON.stringify({ newItemId, counterpartItemId }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        success: false,
+        status: data?.code || `HTTP_${res.status}`,
+        message: data?.error || "Não foi possível enviar o alerta de correspondência.",
+        code: data?.code,
+      };
+    }
+
+    return {
+      success: Boolean(data?.success),
+      status: data?.status || (data?.success ? "SENT" : "ERROR"),
+      message: data?.message,
+      details: data?.details,
+    };
+  } catch {
+    return {
+      success: false,
+      status: "NETWORK_ERROR",
+      message: "Falha de conexão ao acionar alerta de correspondência.",
+    };
+  }
 }
 
 // Client-Side Smart Fallback for Vision/Image Analysis

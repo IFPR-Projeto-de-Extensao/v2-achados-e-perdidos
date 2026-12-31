@@ -96,11 +96,17 @@ export const RestrictedQRViewModal: React.FC<RestrictedQRViewModalProps> = ({
       <div className="p-5 sm:p-6 space-y-4 max-h-[75vh] overflow-y-auto">
         {/* Object Main Overview */}
         <SubtlePanel padding="sm" className="flex flex-col sm:flex-row gap-4 items-center sm:items-start">
-          <img
-            src={item.imageUrl}
-            alt={item.title}
-            className="w-24 h-24 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-          />
+          {item.imageUrl ? (
+            <img
+              src={item.imageUrl}
+              alt={item.title}
+              className="w-24 h-24 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+            />
+          ) : (
+            <div className="w-24 h-24 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center text-slate-400 shrink-0">
+              <QrCode className="w-8 h-8" aria-hidden="true" />
+            </div>
+          )}
 
           <div className="space-y-1.5 text-center sm:text-left flex-1 min-w-0">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">

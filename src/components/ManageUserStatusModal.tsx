@@ -94,6 +94,17 @@ export const ManageUserStatusModal: React.FC<ManageUserStatusModalProps> = ({
     user?.statusReason,
   ]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isSubmitting) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
+
   if (!isOpen || !user) return null;
 
   const isSelf = user.id === currentAdminId;
@@ -325,13 +336,14 @@ export const ManageUserStatusModal: React.FC<ManageUserStatusModalProps> = ({
 
           {/* Status Selection Buttons */}
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider">
+            <span id="manage-status-group-label" className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider">
               {L("Definir Nova Situação", "Set New Status")}
-            </label>
-            <div className="grid grid-cols-3 gap-2">
+            </span>
+            <div role="group" aria-labelledby="manage-status-group-label" className="grid grid-cols-3 gap-2">
               {/* Option 1: Ativo */}
               <button
                 type="button"
+                aria-pressed={selectedStatus === "active"}
                 disabled={isSelf}
                 onClick={() => {
                   vibrateClick();
@@ -351,6 +363,7 @@ export const ManageUserStatusModal: React.FC<ManageUserStatusModalProps> = ({
               {/* Option 2: Suspenso */}
               <button
                 type="button"
+                aria-pressed={selectedStatus === "suspended"}
                 disabled={isSelf}
                 onClick={() => {
                   vibrateClick();
@@ -370,6 +383,7 @@ export const ManageUserStatusModal: React.FC<ManageUserStatusModalProps> = ({
               {/* Option 3: Banido */}
               <button
                 type="button"
+                aria-pressed={selectedStatus === "banned"}
                 disabled={isSelf}
                 onClick={() => {
                   vibrateClick();
@@ -391,10 +405,11 @@ export const ManageUserStatusModal: React.FC<ManageUserStatusModalProps> = ({
           {/* Conditional Duration Options for Suspension */}
           {selectedStatus === "suspended" && (
             <div className="space-y-3 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 animate-in fade-in duration-150">
-              <label className="block text-xs font-bold text-amber-900 dark:text-amber-300">
+              <label htmlFor="manage-status-duration" className="block text-xs font-bold text-amber-900 dark:text-amber-300">
                 {L("Prazo da Suspensão", "Suspension Duration")}
               </label>
               <select
+                id="manage-status-duration"
                 value={suspensionPreset}
                 onChange={(e) => setSuspensionPreset(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-neutral-900 dark:text-white outline-none focus:ring-2 focus:ring-amber-500"
@@ -408,12 +423,13 @@ export const ManageUserStatusModal: React.FC<ManageUserStatusModalProps> = ({
 
               {suspensionPreset === "custom" && (
                 <div className="space-y-1 pt-1">
-                  <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400">
+                  <label htmlFor="manage-status-custom-until" className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400">
                     {L("Data e Hora do Término da Suspensão (horário local):", "Suspension End Date & Time (local time):")}
                   </label>
                   <div className="relative">
                     <Calendar className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
+                      id="manage-status-custom-until"
                       type="datetime-local"
                       value={customUntilDate}
                       onChange={(e) => setCustomUntilDate(e.target.value)}
@@ -453,10 +469,11 @@ export const ManageUserStatusModal: React.FC<ManageUserStatusModalProps> = ({
           {/* Reason Input (Mandatory for suspension and ban) */}
           {(selectedStatus === "suspended" || selectedStatus === "banned") && (
             <div className="space-y-1.5 animate-in fade-in duration-150">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label htmlFor="manage-status-reason" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 {L("Motivo / Justificativa Institucional", "Institutional Reason / Justification")} <span className="text-red-500">*</span>
               </label>
               <textarea
+                id="manage-status-reason"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 rows={3}

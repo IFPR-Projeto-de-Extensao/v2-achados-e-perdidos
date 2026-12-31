@@ -361,8 +361,53 @@ service cloud.firestore {
         'returnEmailNotified',
         'devolutionNotificationStatus',
         'devolutionNotifiedAt',
-        'devolutionNotifiedBy'
+        'devolutionNotifiedBy',
+        'privateContactInfo',
+        'privateContactPhone',
+        'registeredByFullName'
       ]);
+    }
+
+    function hasNoPersonalContactText(value) {
+      return value == null || (
+        value is string &&
+        !value.matches('(?s).*[^\\s@]+@[^\\s@]+\\.[^\\s@]+.*') &&
+        !value.matches('(?si).*whats\\s*app.*') &&
+        !value.matches('(?s).*(\\+?55[\\s().-]*)?\\(?[1-9][0-9]\\)?[\\s.-]*9[0-9]{4}[\\s.-]*[0-9]{4}.*') &&
+        !value.matches('(?s).*(\\+?55[\\s().-]*)?\\(?[1-9][0-9]\\)?[\\s.-]*[2-9][0-9]{3}[\\s.-]+[0-9]{4}.*') &&
+        !value.matches('(?s).*(?:^|[^0-9])[1-9][0-9]9[0-9]{8}(?:[^0-9]|$).*') &&
+        !value.matches('(?s).*(?:^|[^0-9])[1-9][0-9][2-9][0-9]{7}(?:[^0-9]|$).*') &&
+        !value.matches('(?s).*(?:^|[^0-9])[2-9][0-9]{3}[\\s.-][0-9]{4}(?:[^0-9]|$).*') &&
+        !value.matches('(?s).*(?:^|[^0-9])9[0-9]{4}[\\s.-]?[0-9]{4}(?:[^0-9]|$).*')
+      );
+    }
+
+    function isInstitutionalActorLabel(value) {
+      return value == null || value in [
+        'Administração IFPR',
+        'Servidor IFPR',
+        'Comunidade Acadêmica IFPR',
+        'Comunidade Externa',
+        'Comunidade IFPR',
+        'Equipe Institucional IFPR',
+        'Sistema IFPR'
+      ];
+    }
+
+    function hasNoPersonalContactInPublicField(data) {
+      return (!('contactInfo' in data) || hasNoPersonalContactText(data.contactInfo)) &&
+             (!('contact' in data) || hasNoPersonalContactText(data.contact)) &&
+             (!('registeredByName' in data) || isInstitutionalActorLabel(data.registeredByName)) &&
+             (!('lastEditedByName' in data) || isInstitutionalActorLabel(data.lastEditedByName)) &&
+             (!('destinationResponsible' in data) || isInstitutionalActorLabel(data.destinationResponsible));
+    }
+
+    function hasSafePublicContactMutation(data, affectedKeys) {
+      return (!affectedKeys.hasAny(['contactInfo']) || !('contactInfo' in data) || hasNoPersonalContactText(data.contactInfo)) &&
+             (!affectedKeys.hasAny(['contact']) || !('contact' in data) || hasNoPersonalContactText(data.contact)) &&
+             (!affectedKeys.hasAny(['registeredByName']) || !('registeredByName' in data) || isInstitutionalActorLabel(data.registeredByName)) &&
+             (!affectedKeys.hasAny(['lastEditedByName']) || !('lastEditedByName' in data) || isInstitutionalActorLabel(data.lastEditedByName)) &&
+             (!affectedKeys.hasAny(['destinationResponsible']) || !('destinationResponsible' in data) || isInstitutionalActorLabel(data.destinationResponsible));
     }
 
     function hasNoProtectedReturnOrSignatureMutation() {
@@ -406,7 +451,10 @@ service cloud.firestore {
         'returnEmailNotified',
         'devolutionNotificationStatus',
         'devolutionNotifiedAt',
-        'devolutionNotifiedBy'
+        'devolutionNotifiedBy',
+        'privateContactInfo',
+        'privateContactPhone',
+        'registeredByFullName'
       ]);
     }
 
@@ -755,26 +803,26 @@ service cloud.firestore {
     // 2. Lost & Found Items Collection
     // ==========================================
     match /items/{itemId} {
-      allow get: if resource == null || hasNoReturnOrSignatureFields(resource.data) || (isSignedIn() && isAccountActive() && (isAdmin() || isServidor()));
-      allow list: if isStaffOrAdminActive() || hasNoReturnOrSignatureFields(resource.data);
-      allow create: if isValidItemTextFields(incoming()) && canCreateCatalogItem();
-      allow update: if isValidItemTextFields(incoming()) && canUpdateCatalogItemBase() && (isStaffOrAdminNonReturnItemUpdate() || isAuthorSafeMetadataEdit());
+      allow get: if isStaffOrAdminActive();
+      allow list: if isStaffOrAdminActive();
+      allow create: if isValidItemTextFields(incoming()) && hasNoPersonalContactInPublicField(incoming()) && canCreateCatalogItem();
+      allow update: if isValidItemTextFields(incoming()) && hasSafePublicContactMutation(incoming(), request.resource.data.diff(resource.data).affectedKeys()) && canUpdateCatalogItemBase() && (isStaffOrAdminNonReturnItemUpdate() || isAuthorSafeMetadataEdit());
       allow delete: if (!('status' in existing()) || existing().status != 'DEVOLVIDO') && canDeleteNonReturnedCatalogItem();
     }
 
     match /found_items/{itemId} {
-      allow get: if resource == null || hasNoReturnOrSignatureFields(resource.data) || (isSignedIn() && isAccountActive() && (isAdmin() || isServidor()));
-      allow list: if isStaffOrAdminActive() || hasNoReturnOrSignatureFields(resource.data);
-      allow create: if isValidItemTextFields(incoming()) && canCreateCatalogItem();
-      allow update: if isValidItemTextFields(incoming()) && canUpdateCatalogItemBase() && (isStaffOrAdminNonReturnItemUpdate() || isAuthorSafeMetadataEdit());
+      allow get: if isStaffOrAdminActive();
+      allow list: if isStaffOrAdminActive();
+      allow create: if isValidItemTextFields(incoming()) && hasNoPersonalContactInPublicField(incoming()) && canCreateCatalogItem();
+      allow update: if isValidItemTextFields(incoming()) && hasSafePublicContactMutation(incoming(), request.resource.data.diff(resource.data).affectedKeys()) && canUpdateCatalogItemBase() && (isStaffOrAdminNonReturnItemUpdate() || isAuthorSafeMetadataEdit());
       allow delete: if (!('status' in existing()) || existing().status != 'DEVOLVIDO') && canDeleteNonReturnedCatalogItem();
     }
 
     match /lost_items/{itemId} {
-      allow get: if resource == null || hasNoReturnOrSignatureFields(resource.data) || (isSignedIn() && isAccountActive() && (isAdmin() || isServidor()));
-      allow list: if isStaffOrAdminActive() || hasNoReturnOrSignatureFields(resource.data);
-      allow create: if isValidItemTextFields(incoming()) && canCreateCatalogItem();
-      allow update: if isValidItemTextFields(incoming()) && canUpdateCatalogItemBase() && (isStaffOrAdminNonReturnItemUpdate() || isAuthorSafeMetadataEdit());
+      allow get: if isStaffOrAdminActive();
+      allow list: if isStaffOrAdminActive();
+      allow create: if isValidItemTextFields(incoming()) && hasNoPersonalContactInPublicField(incoming()) && canCreateCatalogItem();
+      allow update: if isValidItemTextFields(incoming()) && hasSafePublicContactMutation(incoming(), request.resource.data.diff(resource.data).affectedKeys()) && canUpdateCatalogItemBase() && (isStaffOrAdminNonReturnItemUpdate() || isAuthorSafeMetadataEdit());
       allow delete: if (!('status' in existing()) || existing().status != 'DEVOLVIDO') && canDeleteNonReturnedCatalogItem();
     }
 
@@ -862,11 +910,9 @@ service cloud.firestore {
         );
       }
 
-      // Public get strictly free of private return/signature/secret fields;
-      // list & full historical read (including legacy PII entries) strictly restricted to active ADMIN and approved SERVIDOR.
-      allow get: if resource == null ||
-                    isStaffOrAdminActive() ||
-                    hasNoReturnOrSignatureFields(resource.data);
+      // Both get and list are strictly restricted to active ADMIN and approved SERVIDOR.
+      // Visitors and ALUNO read exclusively through the sanitized /api/items/public-history endpoint.
+      allow get: if isStaffOrAdminActive();
       allow list: if isStaffOrAdminActive();
       // Append-only creation by active verified non-intruso users matching their own auth.uid & non-escalated role.
       allow create: if isSignedIn() &&
@@ -1464,6 +1510,19 @@ service cloud.firestore {
       allow update: if false;
       // Deletion: Admin only
       allow delete: if isAdmin();
+    }
+
+    // ==========================================
+    // 19. Server-Only Security Anti-Abuse & Rate-Limit Collections
+    // ==========================================
+    match /match_notification_dedupe/{docId} {
+      allow read, write: if false;
+    }
+    match /match_notification_rate_limits/{docId} {
+      allow read, write: if false;
+    }
+    match /analytics_rate_limits/{docId} {
+      allow read, write: if false;
     }
   }
 }

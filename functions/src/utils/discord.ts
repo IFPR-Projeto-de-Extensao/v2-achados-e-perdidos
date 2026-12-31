@@ -23,6 +23,13 @@ export interface WebhookContextInfo {
   entityTitle?: string;
 }
 
+function redactWebhookUrl(message: unknown): string {
+  return String(message || "").replace(
+    /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi,
+    "https://discord.com/api/webhooks/[REDACTED]"
+  );
+}
+
 /**
  * Resolves the Discord Webhook URL strictly on the server side using
  * Firebase configuration or environment variables.
@@ -117,11 +124,11 @@ export async function sendDiscordWebhook(
     typeof target === "string" && (target.startsWith("http://") || target.startsWith("https://"));
 
   const targetUrl = isDirectUrl ? target : getDiscordWebhookUrl(target as DiscordChannelType);
-  const { source, entityId, entityTitle } = context;
+  const { source, entityId } = context;
 
   logger.info(
-    `[DISCORD_DIAGNOSTIC] [${source}] Execução do trigger iniciada para entityId: "${entityId || "N/A"}" (título: "${entityTitle || "N/A"}")`,
-    { source, entityId, entityTitle }
+    `[DISCORD_DIAGNOSTIC] [${source}] Execução do trigger iniciada para entityId: "${entityId || "N/A"}"`,
+    { source, entityId }
   );
 
   const embedCount = payload?.embeds?.length || 0;
@@ -133,7 +140,7 @@ export async function sendDiscordWebhook(
   if (!targetUrl) {
     logger.info(
       `[DiscordWebhook Notice] [${source}] Webhook URL não configurada para '${target}'. Notificação ignorada silenciosamente.`,
-      { entityId, entityTitle }
+      { entityId }
     );
     return {
       success: false,
@@ -142,10 +149,10 @@ export async function sendDiscordWebhook(
     };
   }
 
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
 
+  try {
     logger.info(`[DISCORD_DIAGNOSTIC] [${source}] Enviando requisição HTTP POST para o Discord...`);
 
     const response = await fetch(targetUrl, {
@@ -157,24 +164,21 @@ export async function sendDiscordWebhook(
       signal: controller.signal,
     });
 
-    clearTimeout(timeoutId);
-
     logger.info(
       `[DISCORD_DIAGNOSTIC] [${source}] Discord respondeu com HTTP Status: ${response.status} (${response.statusText})`,
       { source, entityId, status: response.status, statusText: response.statusText }
     );
 
     if (!response.ok) {
-      const errText = await response.text().catch(() => "Sem corpo de resposta");
+      const errText = await response.text().catch(() => "");
       logger.error(
-        `[DiscordWebhook Error] [${source}] Discord API retornou HTTP ${response.status} (${response.statusText}):`,
+        `[DiscordWebhook Error] [${source}] Discord API retornou HTTP ${response.status} (body omitido por privacidade; ${errText.length} bytes):`,
         {
           source,
           status: response.status,
           statusText: response.statusText,
-          responseBody: errText,
+          responseBytes: errText.length,
           entityId,
-          entityTitle,
           timestamp: new Date().toISOString(),
         }
       );
@@ -182,14 +186,14 @@ export async function sendDiscordWebhook(
         success: false,
         status: response.status,
         statusText: response.statusText,
-        error: errText,
+        error: `HTTP_${response.status}`,
         entityId,
       };
     }
 
     logger.info(
       `[DiscordWebhook Success] [${source}] Notificação despachada com sucesso ao Discord.`,
-      { entityId, entityTitle, status: response.status }
+      { entityId, status: response.status }
     );
 
     return {
@@ -201,7 +205,7 @@ export async function sendDiscordWebhook(
     const isAbort = error?.name === "AbortError";
     const errorMessage = isAbort
       ? "Timeout de 10s excedido ao conectar com o Discord"
-      : error?.message || String(error);
+      : redactWebhookUrl(error?.message || String(error));
 
     logger.error(
       `[DiscordWebhook Error] [${source}] Falha de rede/execução ao despachar Webhook para o Discord:`,
@@ -209,9 +213,7 @@ export async function sendDiscordWebhook(
         source,
         errorMessage,
         errorName: error?.name,
-        stack: error?.stack,
         entityId,
-        entityTitle,
         timestamp: new Date().toISOString(),
       }
     );
@@ -221,6 +223,8 @@ export async function sendDiscordWebhook(
       error: errorMessage,
       entityId,
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -274,8 +278,7 @@ export async function executeFirestoreTriggerSafely(
     logger.error(`[${triggerName}] Exceção não tratada capturada durante o processamento do gatilho para '${docPath}':`, {
       triggerName,
       docPath,
-      errorMessage: error?.message,
-      stack: error?.stack,
+      errorMessage: redactWebhookUrl(error?.message),
       timestamp: new Date().toISOString(),
     });
   }

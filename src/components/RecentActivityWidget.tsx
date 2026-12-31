@@ -94,10 +94,11 @@ export const RecentActivityWidget: React.FC<RecentActivityWidgetProps> = ({
       ) : (
         <div className="space-y-2.5">
           {recentFeed.map((activity) => (
-            <div
+            <button
               key={activity.id}
+              type="button"
               onClick={() => onSelectItem(activity.item)}
-              className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/50 hover:bg-[#EBF5F0]/50 dark:hover:bg-slate-800 transition-all border border-slate-200/80 dark:border-slate-700/70 cursor-pointer flex items-center gap-3 group"
+              className="w-full text-left p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/50 hover:bg-[#EBF5F0]/50 dark:hover:bg-slate-800 transition-all border border-slate-200/80 dark:border-slate-700/70 cursor-pointer flex items-center gap-3 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
             >
               {/* Status Icon */}
               <div
@@ -127,25 +128,25 @@ export const RecentActivityWidget: React.FC<RecentActivityWidgetProps> = ({
                     </h4>
                     {isItemNew(activity.item) && <UIBadge tone="emerald">{L("Novo", "New")}</UIBadge>}
                   </div>
-                  <span className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-1 shrink-0 font-medium tabular-nums">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1 shrink-0 font-medium tabular-nums">
                     <Clock className="w-3 h-3" /> {formatDate(activity.time, undefined, language)}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                   <span className="truncate">
                     {L("Local:", "Location:")}{" "}
                     <strong className="font-medium text-slate-700 dark:text-slate-300">{activity.location}</strong>
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                     {activity.userRole}
                   </span>
                 </div>
               </div>
 
-              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#16845B] dark:group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all shrink-0" />
-            </div>
+              <ArrowRight className="w-4 h-4 text-slate-500 dark:text-slate-400 group-hover:text-[#16845B] dark:group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
           ))}
         </div>
       )}

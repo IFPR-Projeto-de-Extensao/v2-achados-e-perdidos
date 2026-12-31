@@ -115,6 +115,17 @@ export function evaluateListenerSession(
   };
 }
 
+export type CatalogSubscriptionMode = "WAIT" | "FIRESTORE_STAFF" | "PUBLIC_API";
+
+export function getCatalogSubscriptionMode(
+  input: ListenerSessionInput
+): CatalogSubscriptionMode {
+  if (input.authLoading) return "WAIT";
+  const session = evaluateListenerSession(input);
+  if (session.isApprovedStaffOrAdmin) return "FIRESTORE_STAFF";
+  return "PUBLIC_API";
+}
+
 export function getItemHistorySubscriptionMode(
   input: ListenerSessionInput
 ): ItemHistorySubscriptionMode {

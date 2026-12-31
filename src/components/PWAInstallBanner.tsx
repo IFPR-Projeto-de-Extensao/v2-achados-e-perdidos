@@ -49,6 +49,7 @@ export const PWAInstallBanner: React.FC = () => {
             </div>
           </div>
           <button
+            type="button"
             onClick={applyUpdate}
             className="px-3.5 py-1.5 rounded-xl bg-[#00843D] hover:bg-[#006e33] text-white text-xs font-bold shrink-0 transition-all shadow-md active:scale-95 cursor-pointer"
           >
@@ -64,12 +65,13 @@ export const PWAInstallBanner: React.FC = () => {
           aria-label={t("pwaInstallTitle", "Instalar Localiza+")}
           className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-40 max-w-md w-[calc(100%-2rem)] sm:w-auto bg-white/95 dark:bg-[#1e1e1e]/95 backdrop-blur-md border border-gray-200 dark:border-neutral-700/80 rounded-2xl shadow-xl p-3.5 flex items-center justify-between gap-3 transition-all duration-300 animate-in fade-in slide-in-from-bottom-2"
         >
-          <div
-            className="flex items-center space-x-3 min-w-0 cursor-pointer"
+          <button
+            type="button"
             onClick={() => {
               vibrateClick();
               setShowInstructionsModal(true);
             }}
+            className="flex items-center space-x-3 min-w-0 flex-1 text-left cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
           >
             {/* App Icon preview */}
             <div className="relative w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center shrink-0">
@@ -84,11 +86,11 @@ export const PWAInstallBanner: React.FC = () => {
                 <span className="text-xs font-extrabold text-neutral-900 dark:text-white">
                   {t("pwaInstallTitle", "Instalar Localiza+")}
                 </span>
-                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-[#00843D]/10 text-[#00843D] dark:text-green-400">
+                <span className="px-1.5 py-0.2 rounded text-[11px] font-bold bg-[#00843D]/10 text-[#006B31] dark:text-green-400">
                   {t("pwaNativeTag", "PWA Nativo")}
                 </span>
               </div>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+              <p className="text-[11px] text-neutral-600 dark:text-neutral-400 truncate">
                 {language === "en"
                   ? isAndroid
                     ? isFirefoxAndroid
@@ -114,12 +116,13 @@ export const PWAInstallBanner: React.FC = () => {
                   : "Acesso rápido e funcionamento offline"}
               </p>
             </div>
-          </div>
+          </button>
 
           <div className="flex items-center space-x-1.5 shrink-0">
             {/* Dedicated Android / Chromium 'Install to Homescreen' Trigger Button */}
             {canPromptNative ? (
               <button
+                type="button"
                 onClick={installToHomescreen}
                 title={t("pwaAddToHome", "Adicionar à Tela Inicial")}
                 className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-[#00843D] hover:bg-[#006e33] text-white text-xs font-bold shadow-md shadow-[#00843D]/20 active:scale-95 transition-all cursor-pointer"
@@ -129,6 +132,7 @@ export const PWAInstallBanner: React.FC = () => {
               </button>
             ) : (
               <button
+                type="button"
                 onClick={() => promptInstall(true)}
                 className="flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-[#00843D] hover:bg-[#006e33] text-white text-xs font-bold shadow-md shadow-[#00843D]/20 active:scale-95 transition-all cursor-pointer"
               >
@@ -142,21 +146,23 @@ export const PWAInstallBanner: React.FC = () => {
             )}
 
             <button
+              type="button"
               onClick={() => {
                 vibrateClick();
                 setShowInstructionsModal(true);
               }}
               title={t("pwaInstructionsBtn", "Instruções")}
               aria-label={t("pwaInstructionsBtn", "Instruções")}
-              className="p-1.5 rounded-xl text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+              className="p-1.5 rounded-xl text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
             >
               <HelpCircle className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={dismissInstallPrompt}
               aria-label={t("close", "Fechar")}
               title={t("close", "Fechar")}
-              className="p-1.5 rounded-xl text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+              className="p-1.5 rounded-xl text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

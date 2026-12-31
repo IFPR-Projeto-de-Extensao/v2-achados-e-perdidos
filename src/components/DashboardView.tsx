@@ -356,6 +356,54 @@ export const DashboardView: React.FC = () => {
   const [claimToApprove, setClaimToApprove] = useState<ItemClaim | null>(null);
   const [isProcessingClaimAction, setIsProcessingClaimAction] = useState(false);
 
+  useEffect(() => {
+    const hasOpenInlineModal = Boolean(
+      claimToReject ||
+        isAddingUserOpen ||
+        isResetConfirmOpen ||
+        isClearLogsConfirmOpen ||
+        isMasterWipeConfirmOpen ||
+        userToDelete ||
+        notifyModalUser ||
+        isBroadcastNotification
+    );
+    if (!hasOpenInlineModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (claimToReject && !isProcessingClaimAction) {
+        setClaimToReject(null);
+      } else if (isAddingUserOpen && !isSubmittingNewUser) {
+        setIsAddingUserOpen(false);
+      } else if (isResetConfirmOpen) {
+        setIsResetConfirmOpen(false);
+      } else if (isClearLogsConfirmOpen) {
+        setIsClearLogsConfirmOpen(false);
+      } else if (isMasterWipeConfirmOpen) {
+        setIsMasterWipeConfirmOpen(false);
+      } else if (userToDelete && !isDeletingUser) {
+        setUserToDelete(null);
+      } else if ((notifyModalUser || isBroadcastNotification) && !isSendingNotif) {
+        setNotifyModalUser(null);
+        setIsBroadcastNotification(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    claimToReject,
+    isProcessingClaimAction,
+    isAddingUserOpen,
+    isSubmittingNewUser,
+    isResetConfirmOpen,
+    isClearLogsConfirmOpen,
+    isMasterWipeConfirmOpen,
+    userToDelete,
+    isDeletingUser,
+    notifyModalUser,
+    isBroadcastNotification,
+    isSendingNotif,
+  ]);
+
 
 
   // Items with pending institutional staff signature (filtered strictly per identified issuer)
@@ -548,7 +596,7 @@ export const DashboardView: React.FC = () => {
         courseOrDept: newUserDept.trim() || "IFPR Campus Ivaiporã",
         registrationNumber:
           newUserRegNumber.trim() || "2026100" + Math.floor(100 + Math.random() * 900),
-        avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(newUserName.trim())}`,
+        avatarUrl: getSafeAvatarUrl(undefined, newUserName.trim()),
         reputationScore: 100,
       });
 
@@ -1213,6 +1261,7 @@ export const DashboardView: React.FC = () => {
               <div className="bg-slate-100 dark:bg-slate-800/90 p-0.5 rounded-lg flex items-center border border-slate-200/80 dark:border-slate-700">
                 <button
                   type="button"
+                  aria-pressed={activeDashboardRole === "ALUNO"}
                   onClick={() => setActiveDashboardRole("ALUNO")}
                   className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     activeDashboardRole === "ALUNO"
@@ -1225,6 +1274,7 @@ export const DashboardView: React.FC = () => {
 
                 <button
                   type="button"
+                  aria-pressed={activeDashboardRole === "SERVIDOR"}
                   onClick={() => {
                     setActiveDashboardRole("SERVIDOR");
                     setAdminSubTab("server_overview");
@@ -1240,6 +1290,7 @@ export const DashboardView: React.FC = () => {
 
                 <button
                   type="button"
+                  aria-pressed={activeDashboardRole === "ADMIN"}
                   onClick={() => {
                     setActiveDashboardRole("ADMIN");
                     if (adminSubTab === "server_overview" || adminSubTab === "server_analytics") {
@@ -1415,6 +1466,7 @@ export const DashboardView: React.FC = () => {
                         </p>
                       </div>
                       <button
+                        type="button"
                         onClick={() => setSelectedItemForDetail(item)}
                         className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 shrink-0 cursor-pointer"
                       >
@@ -1461,6 +1513,7 @@ export const DashboardView: React.FC = () => {
                           <td className="p-3.5 text-slate-500 tabular-nums">{formatDate(item.date)}</td>
                           <td className="p-3.5 text-right">
                             <button
+                              type="button"
                               onClick={() => setSelectedItemForDetail(item)}
                               className="px-3 py-1.5 rounded-lg bg-[#F8FAFC] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-[#16845B] hover:text-white hover:border-[#16845B] text-[11px] font-bold transition-colors cursor-pointer"
                             >
@@ -1555,6 +1608,7 @@ export const DashboardView: React.FC = () => {
                           <button
                             key={item.id}
                             type="button"
+                            aria-current={isActive ? "page" : undefined}
                             onClick={() => {
                               vibrateClick();
                               setAdminSubTab(item.id as any);
@@ -1615,6 +1669,7 @@ export const DashboardView: React.FC = () => {
                           <button
                             key={navItem.id}
                             type="button"
+                            aria-current={isActive ? "page" : undefined}
                             onClick={() => {
                               vibrateClick();
                               setAdminSubTab(navItem.id as any);
@@ -1699,6 +1754,7 @@ export const DashboardView: React.FC = () => {
                                   key={navItem.id}
                                   id={(navItem as any).domId}
                                   type="button"
+                                  aria-current={isActive ? "page" : undefined}
                                   onClick={() => {
                                     vibrateClick();
                                     setAdminSubTab(navItem.id as any);
@@ -1950,6 +2006,7 @@ export const DashboardView: React.FC = () => {
                             <button
                               key={st}
                               type="button"
+                              aria-pressed={serverFilterStatus === st}
                               onClick={() => setServerFilterStatus(st)}
                               className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                                 serverFilterStatus === st
@@ -1972,6 +2029,7 @@ export const DashboardView: React.FC = () => {
                             type="text"
                             value={tableSearch}
                             onChange={(e) => setTableSearch(e.target.value)}
+                            aria-label={l("Buscar objeto, ID, QR ou local...", "Search item, ID, QR, or location...")}
                             placeholder={l("Buscar objeto, ID, QR ou local...", "Search item, ID, QR, or location...")}
                             className="w-full h-9 pl-9 pr-3 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[#0F172A] dark:text-white outline-none focus:border-[#16845B]"
                           />
@@ -2680,6 +2738,8 @@ export const DashboardView: React.FC = () => {
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-2 pb-2 border-b border-slate-200 dark:border-slate-800">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
+                          type="button"
+                          aria-pressed={userRoleFilter === "ALL"}
                           onClick={() => setUserRoleFilter("ALL")}
                           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer tabular-nums ${
                             userRoleFilter === "ALL" ? "bg-[#16845B] text-white shadow-xs" : "bg-[#F8FAFC] dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
@@ -2688,6 +2748,8 @@ export const DashboardView: React.FC = () => {
                           {l("Todos", "All")} ({allUsers.length})
                         </button>
                         <button
+                          type="button"
+                          aria-pressed={userRoleFilter === "ALUNO"}
                           onClick={() => setUserRoleFilter("ALUNO")}
                           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer tabular-nums ${
                             userRoleFilter === "ALUNO" ? "bg-[#16845B] text-white shadow-xs" : "bg-[#F8FAFC] dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
@@ -2696,6 +2758,8 @@ export const DashboardView: React.FC = () => {
                           {l("Alunos", "Students")} ({(allUsers || []).filter((u) => u && u.role === "ALUNO").length})
                         </button>
                         <button
+                          type="button"
+                          aria-pressed={userRoleFilter === "SERVIDOR"}
                           onClick={() => setUserRoleFilter("SERVIDOR")}
                           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer tabular-nums ${
                             userRoleFilter === "SERVIDOR" ? "bg-blue-600 text-white shadow-xs" : "bg-[#F8FAFC] dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
@@ -2704,6 +2768,8 @@ export const DashboardView: React.FC = () => {
                           {l("Servidores", "Staff")} ({(allUsers || []).filter((u) => u && u.role === "SERVIDOR").length})
                         </button>
                         <button
+                          type="button"
+                          aria-pressed={userRoleFilter === "ADMIN"}
                           onClick={() => setUserRoleFilter("ADMIN")}
                           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer tabular-nums ${
                             userRoleFilter === "ADMIN" ? "bg-purple-600 text-white shadow-xs" : "bg-[#F8FAFC] dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
@@ -2716,6 +2782,8 @@ export const DashboardView: React.FC = () => {
 
                         {/* Status Quick Filters */}
                         <button
+                          type="button"
+                          aria-pressed={userStatusFilter === "active"}
                           onClick={() => setUserStatusFilter("active")}
                           className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1 tabular-nums ${
                             userStatusFilter === "active"
@@ -2728,6 +2796,8 @@ export const DashboardView: React.FC = () => {
                         </button>
 
                         <button
+                          type="button"
+                          aria-pressed={userStatusFilter === "suspended"}
                           onClick={() => setUserStatusFilter("suspended")}
                           className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1 tabular-nums ${
                             userStatusFilter === "suspended"
@@ -2740,6 +2810,8 @@ export const DashboardView: React.FC = () => {
                         </button>
 
                         <button
+                          type="button"
+                          aria-pressed={userStatusFilter === "banned"}
                           onClick={() => setUserStatusFilter("banned")}
                           className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1 tabular-nums ${
                             userStatusFilter === "banned"
@@ -2758,8 +2830,9 @@ export const DashboardView: React.FC = () => {
                           type="text"
                           value={userSearchText}
                           onChange={(e) => setUserSearchText(e?.target?.value ?? "")}
+                          aria-label={l("Buscar usuários", "Search users")}
                           placeholder={l("Buscar por nome, e-mail, matrícula...", "Search by name, email, ID...")}
-                          className="pl-8 pr-3 py-1.5 rounded-xl bg-[#F8FAFC] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs outline-none w-full md:w-64"
+                          className="pl-8 pr-3 py-1.5 rounded-xl bg-[#F8FAFC] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] w-full md:w-64"
                         />
                       </div>
                     </div>
@@ -2833,7 +2906,8 @@ export const DashboardView: React.FC = () => {
                                           `Alterou o perfil de '${u.name}' para a permissão ${newRole}.`
                                         );
                                       }}
-                                      className={`py-1.5 px-3 rounded-xl text-xs font-bold border outline-none ${
+                                      aria-label={l(`Alterar função de ${u.name}`, `Change role for ${u.name}`)}
+                                      className={`py-1.5 px-3 rounded-xl text-xs font-bold border outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
                                         u.role === "ADMIN" && !isRootAdminUser
                                           ? "cursor-not-allowed opacity-75"
                                           : "cursor-pointer"
@@ -2976,10 +3050,12 @@ export const DashboardView: React.FC = () => {
                           type="text"
                           value={tableSearch}
                           onChange={(e) => setTableSearch(e.target.value)}
+                          aria-label={l("Buscar por objeto, ID ou QR...", "Search by item, ID, or QR...")}
                           placeholder={l("Buscar por objeto, ID ou QR...", "Search by item, ID, or QR...")}
                           className="px-3.5 py-2 sm:py-1.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-700 text-xs outline-none w-full sm:w-52 focus:border-[#16845B]"
                         />
                         <select
+                          aria-label={l("Filtrar objetos por categoria", "Filter items by category")}
                           value={tableCategory}
                           onChange={(e) => setTableCategory(e.target.value)}
                           className="px-3 py-2 sm:py-1.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:border-[#16845B] w-full sm:w-auto"
@@ -3073,12 +3149,12 @@ export const DashboardView: React.FC = () => {
                                           e.target.value as "PERDIDO" | "ENCONTRADO" | "EM_ANALISE"
                                         )
                                       }
-                                      className={`flex-1 min-w-[140px] min-h-[40px] py-1.5 px-2.5 rounded-xl text-xs font-bold border outline-none cursor-pointer ${
+                                      className={`flex-1 min-w-[140px] min-h-[40px] py-1.5 px-2.5 rounded-xl text-xs font-bold border outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] cursor-pointer ${
                                         item.status === "ENCONTRADO"
                                           ? "bg-[#EBF5F0] text-[#16845B] border-[#16845B]/30 dark:bg-emerald-950/50 dark:text-emerald-400"
                                           : item.status === "PERDIDO"
-                                          ? "bg-rose-500/10 text-rose-600 border-rose-500/30"
-                                          : "bg-amber-500/10 text-amber-600 border-amber-500/30"
+                                          ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/30"
+                                          : "bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/30"
                                       }`}
                                     >
                                       <option value="PERDIDO">{l("PERDIDO", "LOST")}</option>
@@ -3169,12 +3245,13 @@ export const DashboardView: React.FC = () => {
                                               e.target.value as "PERDIDO" | "ENCONTRADO" | "EM_ANALISE"
                                             )
                                           }
-                                          className={`py-1.5 px-2.5 rounded-xl text-xs font-bold border outline-none cursor-pointer ${
+                                          aria-label={l(`Alterar situação de ${item.title}`, `Change status of ${item.title}`)}
+                                          className={`py-1.5 px-2.5 rounded-xl text-xs font-bold border outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] cursor-pointer ${
                                             item.status === "ENCONTRADO"
                                               ? "bg-[#EBF5F0] text-[#16845B] border-[#16845B]/30 dark:bg-emerald-950/50 dark:text-emerald-400"
                                               : item.status === "PERDIDO"
-                                              ? "bg-rose-500/10 text-rose-600 border-rose-500/30"
-                                              : "bg-amber-500/10 text-amber-600 border-amber-500/30"
+                                              ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/30"
+                                              : "bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/30"
                                           }`}
                                         >
                                           <option value="PERDIDO">{l("PERDIDO", "LOST")}</option>
@@ -3294,6 +3371,7 @@ export const DashboardView: React.FC = () => {
 
                       <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
                         <button
+                          type="button"
                           onClick={handleExportMonitoringLogsJSON}
                           disabled={isExportingMonitoringJSON}
                           className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[#172B2A] dark:text-slate-200 text-xs font-bold transition-all flex items-center space-x-2 shadow-xs border border-slate-200 dark:border-slate-700 cursor-pointer"
@@ -3303,6 +3381,7 @@ export const DashboardView: React.FC = () => {
                         </button>
 
                         <button
+                          type="button"
                           onClick={measurePing}
                           disabled={isPinging}
                           className="px-4 py-2.5 rounded-xl bg-[#16845B] hover:bg-[#064E3B] text-white text-xs font-bold transition-all flex items-center space-x-2 shadow-sm cursor-pointer"
@@ -3572,6 +3651,7 @@ export const DashboardView: React.FC = () => {
 
                     {(allUsers || []).filter((u) => u && u.approvalStatus === "PENDENTE").length > 0 && (
                       <button
+                        type="button"
                         onClick={approveAllPendingUsers}
                         className="py-2.5 px-4 rounded-xl bg-[#16845B] hover:bg-[#064E3B] text-white font-bold text-xs transition-all shadow-sm flex items-center justify-center space-x-2 shrink-0 cursor-pointer"
                         title={l("Aprovar todas as solicitações pendentes de uma só vez", "Approve all pending requests at once")}
@@ -3667,6 +3747,7 @@ export const DashboardView: React.FC = () => {
                                 {isPending && (
                                   <div className="flex items-center gap-2 pt-1">
                                     <button
+                                      type="button"
                                       onClick={() => approveUser(pendingUser.id, true)}
                                       className="flex-1 py-2.5 px-3 rounded-xl bg-[#16845B] hover:bg-[#064E3B] text-white font-bold text-xs transition-all shadow-sm flex items-center justify-center space-x-1.5 cursor-pointer"
                                     >
@@ -3674,6 +3755,7 @@ export const DashboardView: React.FC = () => {
                                       <span>{l("Aprovar Acesso", "Approve Access")}</span>
                                     </button>
                                     <button
+                                      type="button"
                                       onClick={() => approveUser(pendingUser.id, false)}
                                       className="py-2.5 px-4 rounded-xl bg-rose-600/10 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-500/20 font-bold text-xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
                                     >
@@ -3756,7 +3838,8 @@ export const DashboardView: React.FC = () => {
                             onChange={(e) =>
                               updateBackupScheduleConfig({ frequency: e.target.value as BackupScheduleConfig["frequency"] })
                             }
-                            className="bg-transparent text-xs font-bold text-[#16845B] dark:text-emerald-400 outline-none cursor-pointer"
+                            aria-label={l("Frequência do backup", "Backup frequency")}
+                            className="bg-transparent text-xs font-bold text-[#16845B] dark:text-emerald-400 outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] rounded-lg px-1 cursor-pointer"
                           >
                             <option value="A_CADA_12H">{l("A cada 12 Horas", "Every 12 Hours")}</option>
                             <option value="DIARIO_0200">{l("Diário às 02:00h", "Daily at 02:00")}</option>
@@ -3827,7 +3910,9 @@ export const DashboardView: React.FC = () => {
                             </td>
                             <td className="p-3 text-right whitespace-nowrap">
                               <button
+                                type="button"
                                 onClick={() => handleManualBackup()}
+                                aria-label={l("Baixar Cópia JSON", "Download JSON Snapshot")}
                                 className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#16845B] hover:text-white text-slate-700 dark:text-slate-300 font-bold transition-all text-[11px] cursor-pointer"
                                 title={l("Baixar Cópia JSON", "Download JSON Snapshot")}
                               >
@@ -3870,12 +3955,14 @@ export const DashboardView: React.FC = () => {
                         type="text"
                         value={logSearchQuery}
                         onChange={(e) => setLogSearchQuery(e?.target?.value ?? "")}
+                        aria-label={l("Buscar nos registros...", "Search logs...")}
                         placeholder={l("Buscar nos registros...", "Search logs...")}
                         className="pl-8 pr-3 py-1.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-700 text-xs outline-none w-44 focus:border-[#16845B]"
                       />
                     </div>
 
                     <select
+                      aria-label={l("Filtrar ações de auditoria", "Filter audit actions")}
                       value={logFilterAction}
                       onChange={(e) => setLogFilterAction(e?.target?.value ?? "TODOS")}
                       className="py-1.5 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none focus:border-[#16845B]"
@@ -4414,13 +4501,18 @@ export const DashboardView: React.FC = () => {
 
           {/* Modal de Rejeição de Solicitação */}
           {claimToReject && (
-            <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm transition-all duration-200">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="dashboard-reject-claim-title"
+              className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm transition-all duration-200"
+            >
               <div className="bg-white dark:bg-[#111827] rounded-2xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="w-5 h-5 text-rose-600" />
                     <div>
-                      <h3 className="font-bold text-base text-[#172B2A] dark:text-white">
+                      <h3 id="dashboard-reject-claim-title" className="font-bold text-base text-[#172B2A] dark:text-white">
                         {l("Rejeitar Solicitação de Devolução", "Reject Return Claim")}
                       </h3>
                       <p className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
@@ -4429,6 +4521,7 @@ export const DashboardView: React.FC = () => {
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => setClaimToReject(null)}
                     aria-label={l("Fechar", "Close")}
                     className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
@@ -4475,10 +4568,11 @@ export const DashboardView: React.FC = () => {
                   className="space-y-4"
                 >
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    <label htmlFor="dashboard-claim-reject-reason" className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
                       {l("Justificativa da Rejeição * (Será exibida ao solicitante)", "Rejection Reason * (Visible to claimant)")}
                     </label>
                     <textarea
+                      id="dashboard-claim-reject-reason"
                       required
                       rows={3}
                       value={rejectionReasonInput}
@@ -4705,7 +4799,12 @@ export const DashboardView: React.FC = () => {
 
       {/* MODAL: ADICIONAR NOVO USUÁRIO PELO ADMIN */}
       {isAddingUserOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dashboard-add-user-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-lg bg-white dark:bg-[#111827] rounded-2xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-6">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
               <div className="flex items-center space-x-2.5">
@@ -4713,7 +4812,7 @@ export const DashboardView: React.FC = () => {
                   <Users className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-[#172B2A] dark:text-white">
+                  <h3 id="dashboard-add-user-title" className="text-base font-bold text-[#172B2A] dark:text-white">
                     {l("Cadastrar Novo Usuário no IFPR", "Register New IFPR User")}
                   </h3>
                   <p className="text-xs text-slate-500">
@@ -4733,10 +4832,11 @@ export const DashboardView: React.FC = () => {
 
             <form onSubmit={handleAddUserSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="dashboard-new-user-name" className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
                   {l("Nome Completo", "Full Name")} <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="dashboard-new-user-name"
                   type="text"
                   required
                   value={newUserName}
@@ -4747,10 +4847,11 @@ export const DashboardView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="dashboard-new-user-email" className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
                   {l("E-mail Institucional", "Institutional E-mail")} <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="dashboard-new-user-email"
                   type="email"
                   required
                   value={newUserEmail}
@@ -4762,10 +4863,11 @@ export const DashboardView: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="dashboard-new-user-role" className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
                     {l("Perfil / Função", "Profile / Role")}
                   </label>
                   <select
+                    id="dashboard-new-user-role"
                     value={!isRootAdminUser && newUserRole === "ADMIN" ? "ALUNO" : newUserRole}
                     onChange={(e) => {
                       const selectedRole = e.target.value as UserRole;
@@ -4784,10 +4886,11 @@ export const DashboardView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="dashboard-new-user-reg" className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
                     {l("Matrícula / Prontuário", "Registration / ID Number")}
                   </label>
                   <input
+                    id="dashboard-new-user-reg"
                     type="text"
                     value={newUserRegNumber}
                     onChange={(e) => setNewUserRegNumber(e.target.value)}
@@ -4798,10 +4901,11 @@ export const DashboardView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="dashboard-new-user-dept" className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
                   {l("Curso ou Setor no IFPR Campus Ivaiporã", "Course or Department at IFPR Campus Ivaiporã")}
                 </label>
                 <input
+                  id="dashboard-new-user-dept"
                   type="text"
                   value={newUserDept}
                   onChange={(e) => setNewUserDept(e.target.value)}
@@ -4851,14 +4955,19 @@ export const DashboardView: React.FC = () => {
 
       {/* MODAL: RESET COMPLETO DO SISTEMA */}
       {isResetConfirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dashboard-reset-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-md bg-white dark:bg-[#111827] rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5">
             <div className="flex items-center space-x-3 text-rose-600 dark:text-rose-400">
               <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20">
                 <ShieldAlert className="w-7 h-7" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[#172B2A] dark:text-white">
+                <h3 id="dashboard-reset-modal-title" className="text-base font-bold text-[#172B2A] dark:text-white">
                   {l("Redefinir Banco de Dados do Sistema", "Reset System Database")}
                 </h3>
                 <p className="text-xs text-slate-500">
@@ -4904,14 +5013,19 @@ export const DashboardView: React.FC = () => {
 
       {/* MODAL: LIMPAR LOGS E MÉTRICAS DE DESEMPENHO */}
       {isClearLogsConfirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dashboard-clear-logs-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-md bg-white dark:bg-[#111827] rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5">
             <div className="flex items-center space-x-3 text-[#16845B] dark:text-emerald-400">
               <div className="p-3 rounded-xl bg-[#EBF5F0] dark:bg-emerald-950/60 border border-[#16845B]/20">
                 <BarChart3 className="w-7 h-7" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[#172B2A] dark:text-white">
+                <h3 id="dashboard-clear-logs-title" className="text-base font-bold text-[#172B2A] dark:text-white">
                   {l("Limpar Registros e Métricas de Desempenho", "Clear Logs & Performance Metrics")}
                 </h3>
                 <p className="text-xs text-slate-500">
@@ -4953,14 +5067,19 @@ export const DashboardView: React.FC = () => {
 
       {/* MODAL: SCRIPT MASTER WIPE (ZERAR BANCO FIRESTORE) */}
       {isMasterWipeConfirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dashboard-master-wipe-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-md bg-white dark:bg-[#111827] rounded-2xl p-6 border border-rose-500/30 dark:border-rose-500/30 shadow-2xl space-y-5">
             <div className="flex items-center space-x-3 text-rose-600 dark:text-rose-400">
               <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20">
                 <Trash2 className="w-7 h-7" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[#172B2A] dark:text-white">
+                <h3 id="dashboard-master-wipe-title" className="text-base font-bold text-[#172B2A] dark:text-white">
                   {l("🔥 Limpeza Total - Zerar Banco de Dados", "🔥 Master Wipe - Full Cleanup")}
                 </h3>
                 <p className="text-xs text-rose-500 font-bold">
@@ -5012,14 +5131,19 @@ export const DashboardView: React.FC = () => {
 
       {/* Confirmation Modal for User Deletion */}
       {userToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dashboard-delete-user-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-md bg-white dark:bg-[#111827] rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5">
             <div className="flex items-center space-x-3 text-rose-600 dark:text-rose-400">
               <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20">
                 <UserX className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[#172B2A] dark:text-white">
+                <h3 id="dashboard-delete-user-title" className="text-base font-bold text-[#172B2A] dark:text-white">
                   {l("Confirmar Remoção de Usuário", "Confirm User Removal")}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -5079,7 +5203,12 @@ export const DashboardView: React.FC = () => {
 
       {/* MODAL: Enviar Notificação Direta para Aluno(s) */}
       {(notifyModalUser || isBroadcastNotification) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dashboard-notify-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-lg bg-white dark:bg-[#111827] rounded-2xl p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center space-x-3 text-[#16845B] dark:text-emerald-400">
@@ -5087,7 +5216,7 @@ export const DashboardView: React.FC = () => {
                   <Send className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-[#172B2A] dark:text-white">
+                  <h3 id="dashboard-notify-modal-title" className="text-base font-bold text-[#172B2A] dark:text-white">
                     {l("Enviar Notificação do Sistema", "Send System Notification")}
                   </h3>
                   <p className="text-xs text-slate-500">
@@ -5111,12 +5240,13 @@ export const DashboardView: React.FC = () => {
             <form onSubmit={handleSendAdminNotification} className="space-y-4">
               {/* Target Selector */}
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+                <span className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
                   {l("Destinatário da Notificação", "Notification Recipient")}
-                </label>
+                </span>
                 <div className="flex items-center gap-2 mb-2">
                   <button
                     type="button"
+                    aria-pressed={!isBroadcastNotification}
                     onClick={() => {
                       setIsBroadcastNotification(false);
                       if (!notifyModalUser) {
@@ -5134,6 +5264,7 @@ export const DashboardView: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={isBroadcastNotification}
                     onClick={() => {
                       setIsBroadcastNotification(true);
                       setNotifyModalUser(null);
@@ -5153,6 +5284,7 @@ export const DashboardView: React.FC = () => {
 
                 {!isBroadcastNotification && (
                   <select
+                    aria-label={l("Selecionar destinatário da notificação", "Select notification recipient")}
                     value={notifyModalUser?.id || ""}
                     onChange={(e) => {
                       const sel = allUsers.find((u) => u.id === e.target.value);
@@ -5171,9 +5303,9 @@ export const DashboardView: React.FC = () => {
 
               {/* Quick Presets */}
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                <span className="block text-[11px] font-bold text-slate-500 mb-1">
                   {l("Modelos Rápidos:", "Quick Templates:")}
-                </label>
+                </span>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -5225,10 +5357,11 @@ export const DashboardView: React.FC = () => {
 
               {/* Title Input */}
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+                <label htmlFor="dashboard-notify-title" className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
                   {l("Título da Notificação", "Notification Title")}
                 </label>
                 <input
+                  id="dashboard-notify-title"
                   type="text"
                   required
                   value={notifyTitle}
@@ -5240,10 +5373,11 @@ export const DashboardView: React.FC = () => {
 
               {/* Related Item (Optional) */}
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+                <label htmlFor="dashboard-notify-item" className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
                   {l("Objeto Relacionado (Opcional)", "Related Item (Optional)")}
                 </label>
                 <select
+                  id="dashboard-notify-item"
                   value={notifyRelatedItemId}
                   onChange={(e) => setNotifyRelatedItemId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-700 text-xs text-[#172B2A] dark:text-white outline-none focus:border-[#16845B]"
@@ -5259,10 +5393,11 @@ export const DashboardView: React.FC = () => {
 
               {/* Message Textarea */}
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+                <label htmlFor="dashboard-notify-message" className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
                   {l("Mensagem Detalhada", "Detailed Message")}
                 </label>
                 <textarea
+                  id="dashboard-notify-message"
                   required
                   rows={3}
                   value={notifyMessage}

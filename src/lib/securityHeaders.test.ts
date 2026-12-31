@@ -74,25 +74,27 @@ describe("Security Hardening: Security Headers & Source Maps (Correção 11)", (
       expect(CSP_DIRECTIVES["font-src"]).toContain("https://fonts.gstatic.com");
     });
 
-    it("should explicitly authorize DiceBear avatars in the img-src directive of the CSP", () => {
+    it("should exclude legacy DiceBear avatars from img-src and connect-src directives of the CSP (RISK-03)", () => {
       const imgSrc = CSP_DIRECTIVES["img-src"];
-      // Validates that DiceBear API is strictly present in the runtime CSP configuration
-      expect(imgSrc).toContain("https://api.dicebear.com");
-      expect(imgSrc).toContain("https://*.dicebear.com");
-      
+      const connectSrc = CSP_DIRECTIVES["connect-src"];
+      expect(imgSrc).not.toContain("https://api.dicebear.com");
+      expect(imgSrc).not.toContain("https://*.dicebear.com");
+      expect(connectSrc).not.toContain("https://api.dicebear.com");
+      expect(connectSrc).not.toContain("https://*.dicebear.com");
+
       const serializedCsp = buildContentSecurityPolicy();
-      expect(serializedCsp).toMatch(/img-src[^;]*https:\/\/api\.dicebear\.com/);
-      expect(SECURITY_HEADERS["Content-Security-Policy"]).toMatch(/img-src[^;]*https:\/\/api\.dicebear\.com/);
+      expect(serializedCsp).not.toContain("dicebear.com");
+      expect(SECURITY_HEADERS["Content-Security-Policy"]).not.toContain("dicebear.com");
     });
 
-    it("should allow image sources for avatars, qr codes, unsplash, dicebear, and firebase storage", () => {
+    it("should allow image sources for local avatars, qr codes, unsplash, googleusercontent, and firebase storage", () => {
       const imgSrc = CSP_DIRECTIVES["img-src"];
       expect(imgSrc).toContain("'self'");
       expect(imgSrc).toContain("data:");
       expect(imgSrc).toContain("blob:");
       expect(imgSrc).toContain("https://images.unsplash.com");
-      expect(imgSrc).toContain("https://api.dicebear.com");
-      expect(imgSrc).toContain("https://*.dicebear.com");
+      expect(imgSrc).not.toContain("https://api.dicebear.com");
+      expect(imgSrc).not.toContain("https://*.dicebear.com");
       expect(imgSrc).toContain("https://*.googleusercontent.com");
       expect(imgSrc).toContain("https://firebasestorage.googleapis.com");
     });
@@ -210,7 +212,7 @@ describe("Security Hardening: Security Headers & Source Maps (Correção 11)", (
       expect(headerMap["Permissions-Policy"]).toBe("camera=(self), microphone=(self), geolocation=(), payment=(), usb=()");
       expect(headerMap["Content-Security-Policy"]).toBeDefined();
       expect(headerMap["Content-Security-Policy"]).toContain("default-src 'self'");
-      expect(headerMap["Content-Security-Policy"]).toContain("https://api.dicebear.com");
+      expect(headerMap["Content-Security-Policy"]).not.toContain("dicebear.com");
       expect(headerMap["X-Frame-Options"]).toBeUndefined();
     });
 

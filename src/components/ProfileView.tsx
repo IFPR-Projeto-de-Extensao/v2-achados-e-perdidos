@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef } from "react";
 import { useApp } from "../context/AppContext";
+import { useRouter } from "../context/RouterContext";
 import { translateUserRole, translateBadgeTier, translateClaimStatus, localize } from "../lib/i18n";
 import { ItemCard } from "./ItemCard";
 import { formatDateTime, vibrateClick, vibrateSuccess, formatPhone, isValidPhone } from "../lib/utils";
@@ -8,6 +9,7 @@ import { calculateUserReputation } from "../lib/reputationSystem";
 import { formatAccountStatusDetails } from "../lib/accountStatusUtils";
 import { compressImage } from "../lib/imageCompression";
 import { getSafeAvatarUrl, handleAvatarError } from "../lib/avatarUtils";
+import { isFCMConfigured } from "../lib/fcm";
 import {
   Mail,
   ShieldCheck,
@@ -71,6 +73,7 @@ export const ProfileView: React.FC = () => {
     t,
     cancelClaim,
   } = useApp();
+  const { navigate } = useRouter();
 
   const L = (pt: string, en: string) => localize(language, pt, en);
 
@@ -249,13 +252,13 @@ export const ProfileView: React.FC = () => {
             {translateUserRole(currentUser.role, language)}
           </span>
 
-          {/* Hidden File Input for Avatar */}
+          {/* Accessible File Input for Avatar */}
           <input
             ref={fileInputRef}
             type="file"
             accept="image/png,image/jpeg,image/webp,image/jpg"
             onChange={handlePhotoUpload}
-            className="hidden"
+            className="sr-only"
             id="profile-avatar-file-input"
             disabled={isUploadingPhoto}
           />
@@ -263,7 +266,7 @@ export const ProfileView: React.FC = () => {
           {/* Camera Button Overlay */}
           <label
             htmlFor="profile-avatar-file-input"
-            className={`absolute inset-0 rounded-2xl bg-slate-950/60 text-white flex flex-col items-center justify-center cursor-pointer transition-all duration-200 ${
+            className={`absolute inset-0 rounded-2xl bg-slate-950/60 text-white flex flex-col items-center justify-center cursor-pointer transition-all duration-200 group-focus-within:opacity-100 group-focus-within:ring-2 group-focus-within:ring-[#16845B] ${
               isUploadingPhoto ? "opacity-100" : "opacity-0 group-hover:opacity-100"
             }`}
             title={language === "en" ? "Click to change your profile photo" : "Clique para alterar sua foto de perfil"}
@@ -344,7 +347,8 @@ export const ProfileView: React.FC = () => {
                   <select
                     value={currentUser.role}
                     onChange={(e) => updateUserRole(currentUser.id, e.target.value as UserRole)}
-                    className="bg-transparent text-xs font-bold text-[#172B2A] dark:text-white outline-none cursor-pointer"
+                    aria-label={language === "en" ? "User role" : "Função do usuário"}
+                    className="bg-transparent text-xs font-bold text-[#172B2A] dark:text-white outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] rounded-md cursor-pointer"
                   >
                     <option value="ALUNO" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-white">{translateUserRole("ALUNO", language).toUpperCase()}</option>
                     <option value="SERVIDOR" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-white">{translateUserRole("SERVIDOR", language).toUpperCase()}</option>
@@ -406,16 +410,18 @@ export const ProfileView: React.FC = () => {
           ) : (
             <form onSubmit={handleSaveProfile} className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3 text-left">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <UIFieldGroup label={t("fullNameLabel")} required>
+                <UIFieldGroup label={t("fullNameLabel")} htmlFor="profile-edit-name" required>
                   <UIInput
+                    id="profile-edit-name"
                     type="text"
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     required
                   />
                 </UIFieldGroup>
-                <UIFieldGroup label={language === "en" ? "Course / Department" : "Curso / Departamento"}>
+                <UIFieldGroup label={language === "en" ? "Course / Department" : "Curso / Departamento"} htmlFor="profile-edit-course">
                   <UIInput
+                    id="profile-edit-course"
                     type="text"
                     value={editCourse}
                     onChange={(e) => setEditCourse(e.target.value)}
@@ -424,15 +430,17 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <UIFieldGroup label={t("matriculaLabel")}>
+                <UIFieldGroup label={t("matriculaLabel")} htmlFor="profile-edit-matricula">
                   <UIInput
+                    id="profile-edit-matricula"
                     type="text"
                     value={editMatricula}
                     onChange={(e) => setEditMatricula(e.target.value)}
                   />
                 </UIFieldGroup>
-                <UIFieldGroup label={t("phoneOptionalLabel")}>
+                <UIFieldGroup label={t("phoneOptionalLabel")} htmlFor="profile-edit-phone">
                   <UIInput
+                    id="profile-edit-phone"
                     type="text"
                     value={editPhone}
                     onChange={(e) => setEditPhone(formatPhone(e.target.value))}
@@ -564,6 +572,7 @@ export const ProfileView: React.FC = () => {
           <div className="flex items-center justify-between">
             <button
               type="button"
+              aria-expanded={showBadges}
               onClick={() => {
                 vibrateClick();
                 setShowBadges((prev) => !prev);
@@ -577,6 +586,7 @@ export const ProfileView: React.FC = () => {
 
             <button
               type="button"
+              aria-expanded={showBadges}
               onClick={() => {
                 vibrateClick();
                 setShowBadges((prev) => !prev);
@@ -705,23 +715,35 @@ export const ProfileView: React.FC = () => {
                 <h3 className="font-bold text-base text-[#172B2A] dark:text-white">
                   {t("fcmTitle", "Notificações Push do Sistema (FCM)")}
                 </h3>
-                <UIBadge tone={fcmSubscribed ? "emerald" : "amber"}>
-                  {fcmSubscribed
+                <UIBadge tone={!isFCMConfigured() ? "slate" : fcmSubscribed ? "emerald" : "amber"}>
+                  {!isFCMConfigured()
+                    ? localize(language, "Indisponível neste ambiente", "Unavailable in this environment")
+                    : fcmSubscribed
                     ? t("fcmSubscribed", "Ativo no Dispositivo")
                     : t("fcmUnsubscribed", "Não Inscrito")}
                 </UIBadge>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-xl leading-relaxed">
-                {t(
-                  "fcmDescription",
-                  "Receba alertas automáticos via Firebase Cloud Messaging no navegador ou celular quando um objeto que você registrou como perdido for encontrado ou devolvido no campus."
-                )}
+                {!isFCMConfigured()
+                  ? localize(
+                      language,
+                      "As notificações push em segundo plano (Web Push/FCM) não estão configuradas neste ambiente (chave VAPID ausente). Os alertas internos dentro do aplicativo continuam ativos normalmente.",
+                      "Background Web Push/FCM notifications are not configured in this environment (VAPID key missing). In-app alerts remain active as usual."
+                    )
+                  : t(
+                      "fcmDescription",
+                      "Receba alertas automáticos via Firebase Cloud Messaging no navegador ou celular quando um objeto que você registrou como perdido for encontrado ou devolvido no campus."
+                    )}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-            {!fcmSubscribed ? (
+            {!isFCMConfigured() ? (
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                {localize(language, "Aguardando configuração do servidor push", "Awaiting push server configuration")}
+              </span>
+            ) : !fcmSubscribed ? (
               <button
                 id="btn-subscribe-fcm"
                 type="button"
@@ -790,6 +812,7 @@ export const ProfileView: React.FC = () => {
           <div className="flex items-center gap-2 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 w-full sm:w-auto">
             <button
               type="button"
+              aria-pressed={!darkMode}
               onClick={() => {
                 if (darkMode) {
                   vibrateClick();
@@ -808,6 +831,7 @@ export const ProfileView: React.FC = () => {
 
             <button
               type="button"
+              aria-pressed={darkMode}
               onClick={() => {
                 if (!darkMode) {
                   vibrateClick();
@@ -827,12 +851,86 @@ export const ProfileView: React.FC = () => {
         </div>
       </SurfaceCard>
 
+      {/* DIREITOS DO TITULAR E TRANSPARÊNCIA (LGPD — ART. 18) */}
+      <SurfaceCard id="profile-lgpd-rights-card" className="p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+          <div className="flex items-start space-x-3.5">
+            <div className="p-3 rounded-xl border bg-[#EBF5F0] text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400 border-[#16845B]/20 shrink-0">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-bold text-base text-[#172B2A] dark:text-white">
+                {L("Privacidade e Direitos do Titular (LGPD)", "Privacy & Data Subject Rights (LGPD)")}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
+                {L(
+                  "Você pode revisar e atualizar seus dados pessoais diretamente no perfil ou solicitar confirmação, acesso detalhado e exclusão de conta pelo canal oficial de suporte e privacidade. Registros formais de devolução possuem guarda legal mínima definida pelo IFPR.",
+                  "You can review and update your personal details directly in your profile or request confirmation, detailed access, and account deletion through the official support and privacy channel. Formal return records are subject to statutory institutional retention."
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <UIButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                vibrateClick();
+                setIsEditing(true);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              <Edit className="w-3.5 h-3.5" />
+              <span>{L("Revisar / Editar Dados", "Review / Edit Data")}</span>
+            </UIButton>
+
+            <UIButton
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                vibrateClick();
+                navigate("/suporte");
+              }}
+            >
+              <Mail className="w-3.5 h-3.5 text-[#16845B]" />
+              <span>{L("Solicitar Acesso ou Exclusão", "Request Access or Deletion")}</span>
+            </UIButton>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
+          <button
+            type="button"
+            onClick={() => navigate("/politica-de-privacidade")}
+            className="font-semibold text-[#16845B] dark:text-emerald-400 hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] rounded-xs"
+          >
+            {L("Ler Política de Privacidade", "Read Privacy Policy")}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/termos-de-uso")}
+            className="font-semibold text-[#16845B] dark:text-emerald-400 hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] rounded-xs"
+          >
+            {L("Ler Termos de Uso", "Read Terms of Use")}
+          </button>
+        </div>
+      </SurfaceCard>
+
       {/* Tabs */}
-      <div className="flex items-center space-x-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div
+        role="tablist"
+        aria-label={L("Seções do perfil", "Profile sections")}
+        className="flex items-center space-x-2 border-b border-slate-200 dark:border-slate-800 pb-3"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "my_items"}
           onClick={() => setActiveTab("my_items")}
-          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer ${
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
             activeTab === "my_items"
               ? "bg-[#16845B] text-white shadow-xs"
               : "bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-[#16845B]/40"
@@ -844,8 +942,10 @@ export const ProfileView: React.FC = () => {
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "claims"}
           onClick={() => setActiveTab("claims")}
-          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer ${
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
             activeTab === "claims"
               ? "bg-[#16845B] text-white shadow-xs"
               : "bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-[#16845B]/40"

@@ -46,26 +46,26 @@ import {
   isUserAccountActive,
   isAccountBlocked,
 } from "../lib/accountStatusUtils";
+import {
+  assertIsolatedTestProjectId,
+  DEFAULT_ISOLATED_EMULATOR_HOST,
+  DEFAULT_ISOLATED_EMULATOR_PORT,
+  parseAndValidateEmulatorHost,
+  verifyCloudFirestoreEmulatorHandshake,
+} from "../lib/firestoreEmulatorTestHelper";
 
 // =============================================================================
 // 1. Configuração e Isolamento Rigoroso do Emulador Local
 // =============================================================================
-const REQUIRED_EMULATOR_HOST = "127.0.0.1";
-const REQUIRED_EMULATOR_PORT = 8080;
 const PROJECT_ID = "demo-localiza-homologation";
 
-// Verificação de isolamento: aborta imediatamente se FIRESTORE_EMULATOR_HOST for redirecionado
-const envEmulatorHost = process.env.FIRESTORE_EMULATOR_HOST;
-if (envEmulatorHost && envEmulatorHost !== `${REQUIRED_EMULATOR_HOST}:${REQUIRED_EMULATOR_PORT}`) {
-  throw new Error(
-    `[SEC-07] Violação crítica de isolamento: FIRESTORE_EMULATOR_HOST está configurado como '${envEmulatorHost}'. ` +
-    `A homologação SEC-07 exige exclusivamente '${REQUIRED_EMULATOR_HOST}:${REQUIRED_EMULATOR_PORT}'. ` +
-    `Qualquer tentativa de redirecionamento para host externo ou portas alternativas é expressamente bloqueada.`
-  );
-}
-
-// Fixa explicitamente a variável de ambiente para impedir que o SDK busque credenciais remotas
-process.env.FIRESTORE_EMULATOR_HOST = `${REQUIRED_EMULATOR_HOST}:${REQUIRED_EMULATOR_PORT}`;
+// Validação imediata de isolamento: bloqueia qualquer tentativa de apontar para host não-loopback ou projeto de produção
+const EMULATOR_TARGET = parseAndValidateEmulatorHost(
+  process.env.FIRESTORE_EMULATOR_HOST,
+  DEFAULT_ISOLATED_EMULATOR_HOST,
+  DEFAULT_ISOLATED_EMULATOR_PORT
+);
+assertIsolatedTestProjectId(PROJECT_ID);
 
 // =============================================================================
 // 2. Identificadores e Sementes de Teste Determinísticas
@@ -113,76 +113,16 @@ let testEnv: RulesTestEnvironment;
 
 /**
  * Handshake ativo de integridade do Cloud Firestore Emulator.
- * Consulta o endpoint e exige cabeçalho ou assinatura específica do emulador,
- * rejeitando respostas HTTP genéricas (como servidores web acidentais).
+ * Aceita qualquer porta loopback validada (127.0.0.1 / localhost), rejeitando HTML e servidores web.
  */
 async function verifyEmulatorAvailability(host: string, port: number): Promise<{ isReady: boolean; reason?: string }> {
-  if (host !== REQUIRED_EMULATOR_HOST || port !== REQUIRED_EMULATOR_PORT) {
-    return {
-      isReady: false,
-      reason: `Destino não autorizado: ${host}:${port}. Exigido estritamente: ${REQUIRED_EMULATOR_HOST}:${REQUIRED_EMULATOR_PORT}`,
-    };
-  }
-
-  const url = `http://${host}:${port}/`;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 2000);
-  try {
-    const hubHost = process.env.FIREBASE_EMULATOR_HUB;
-    if (hubHost) {
-      try {
-        const hubRes = await fetch(`http://${hubHost}/emulators`, { signal: controller.signal });
-        if (hubRes.ok && (hubRes.headers.get("content-type") || "").includes("application/json")) {
-          const emulators = (await hubRes.json()) as Record<string, { host?: string; port?: number }>;
-          if (emulators?.firestore?.port === port) {
-            return { isReady: true };
-          }
-        }
-      } catch {
-        // Continua para verificação HTTP direta no endpoint do Firestore Emulator
-      }
-    }
-
-    const res = await fetch(url, { signal: controller.signal });
-    const contentType = res.headers.get("content-type") || "";
-    const bodyText = await res.text();
-
-    if (contentType.includes("text/html") || bodyText.trimStart().startsWith("<")) {
-      return {
-        isReady: false,
-        reason: `Endpoint ${url} respondeu HTML (${contentType || `HTTP ${res.status}`}), indicando servidor web e não Cloud Firestore Emulator. Resposta: "${bodyText.slice(0, 100)}"`,
-      };
-    }
-
-    const hasKnownSignature =
-      bodyText.includes("Cloud Firestore emulator") ||
-      res.headers.has("firebase-emulator-version") ||
-      res.headers.has("x-emulator-version");
-
-    if (hasKnownSignature) {
-      return { isReady: true };
-    }
-
-    if (res.ok && bodyText.trim() === "Ok") {
-      const restProbe = await fetch(
-        `http://${host}:${port}/v1/projects/${PROJECT_ID}/databases/(default)/documents`,
-        { signal: controller.signal }
-      );
-      const restContentType = restProbe.headers.get("content-type") || "";
-      if (restContentType.includes("application/json")) {
-        return { isReady: true };
-      }
-    }
-
-    return {
-      isReady: false,
-      reason: `Endpoint ${url} respondeu com HTTP ${res.status}, mas não contém a assinatura do Cloud Firestore Emulator. Resposta: "${bodyText.slice(0, 100)}"`,
-    };
-  } catch (err: any) {
-    return { isReady: false, reason: err?.message || "Conexão recusada ao emulador local (127.0.0.1:8080)" };
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  return verifyCloudFirestoreEmulatorHandshake({
+    host,
+    port,
+    projectId: PROJECT_ID,
+    hubHost: process.env.FIREBASE_EMULATOR_HUB,
+    timeoutMs: 2000,
+  });
 }
 
 /**
@@ -213,11 +153,11 @@ function getValidClaimPayload(itemId: string, claimantUid = ALUNO_UID, claimantE
 
 describe("LOCALIZA+ v1.10.9 — Bateria SEC-07: Homologação de Regras de Segurança de Claims", () => {
   beforeAll(async () => {
-    // 1. Verificação ativa e handshake do emulador local
-    const emulatorCheck = await verifyEmulatorAvailability(REQUIRED_EMULATOR_HOST, REQUIRED_EMULATOR_PORT);
+    // 1. Verificação ativa e handshake do emulador local (sem dependência rígida da porta 8080)
+    const emulatorCheck = await verifyEmulatorAvailability(EMULATOR_TARGET.host, EMULATOR_TARGET.port);
     if (!emulatorCheck.isReady) {
       console.warn(
-        `[SEC-07] Firestore Emulator não detectado em http://${REQUIRED_EMULATOR_HOST}:${REQUIRED_EMULATOR_PORT} (${emulatorCheck.reason}). ` +
+        `[SEC-07] Firestore Emulator não detectado em http://${EMULATOR_TARGET.host}:${EMULATOR_TARGET.port} (${emulatorCheck.reason}). ` +
         `Cenários de emulador isolado serão ignorados nesta execução para evitar chamadas de rede ao Firebase remoto.`
       );
       return;
@@ -232,8 +172,8 @@ describe("LOCALIZA+ v1.10.9 — Bateria SEC-07: Homologação de Regras de Segur
     testEnv = await initializeTestEnvironment({
       projectId: PROJECT_ID,
       firestore: {
-        host: REQUIRED_EMULATOR_HOST,
-        port: REQUIRED_EMULATOR_PORT,
+        host: EMULATOR_TARGET.host,
+        port: EMULATOR_TARGET.port,
         rules: rulesContent,
       },
     });

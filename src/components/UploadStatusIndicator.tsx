@@ -239,13 +239,18 @@ export const UploadStatusIndicator: React.FC = () => {
         {/* Header Bar */}
         <div
           id="upload-status-header"
-          className="px-4 py-3 bg-neutral-50 dark:bg-neutral-800/80 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between cursor-pointer"
-          onClick={() => {
-            vibrateClick();
-            setIsExpanded(!isExpanded);
-          }}
+          className="px-4 py-3 bg-neutral-50 dark:bg-neutral-800/80 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2"
         >
-          <div className="flex items-center space-x-2.5">
+          <button
+            type="button"
+            aria-expanded={isExpanded}
+            aria-controls="upload-status-expanded-list"
+            onClick={() => {
+              vibrateClick();
+              setIsExpanded(!isExpanded);
+            }}
+            className="flex items-center space-x-2.5 text-left min-w-0 flex-1 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
+          >
             <div className="relative">
               <div className="w-8 h-8 rounded-xl bg-emerald-600/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
                 {inProgressCount > 0 ? (
@@ -260,39 +265,45 @@ export const UploadStatusIndicator: React.FC = () => {
                 <span className="absolute -top-1 -right-1 w-3 h-3 bg-emerald-500 rounded-full animate-ping" />
               )}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center space-x-1.5">
                 <span className="text-xs font-bold text-neutral-900 dark:text-neutral-100">
                   {t("uploadStatusTitle")}
                 </span>
                 {inProgressCount > 0 && (
-                  <span className="text-[10px] bg-emerald-500 text-white font-black px-1.5 py-0.2 rounded-full">
+                  <span className="text-[11px] bg-[#16845B] text-white font-bold px-1.5 py-0.2 rounded-full">
                     {inProgressCount}
                   </span>
                 )}
                 {!isOnline && (
-                  <span className="text-[10px] bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold px-1.5 py-0.2 rounded-md flex items-center space-x-0.5">
+                  <span className="text-[11px] bg-amber-500/20 text-amber-800 dark:text-amber-300 font-bold px-1.5 py-0.2 rounded-md flex items-center space-x-0.5">
                     <WifiOff className="w-2.5 h-2.5" />
                     <span>{t("offline")}</span>
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate max-w-[180px] sm:max-w-[220px]">
+              <p className="text-[11px] text-neutral-600 dark:text-neutral-400 truncate max-w-[180px] sm:max-w-[220px]">
                 {getSubtitleMessage()}
               </p>
             </div>
-          </div>
+          </button>
 
           <div className="flex items-center space-x-1">
             <button
               type="button"
               id="btn-toggle-upload-details"
+              aria-expanded={isExpanded}
+              aria-controls="upload-status-expanded-list"
+              onClick={() => {
+                vibrateClick();
+                setIsExpanded(!isExpanded);
+              }}
               aria-label={
                 isExpanded
                   ? language === "en" ? "Collapse details" : "Recolher detalhes"
                   : language === "en" ? "Expand details" : "Expandir detalhes"
               }
-              className="p-1.5 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-700/50 transition-colors"
+              className="p-1.5 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-700/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
             >
               {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
             </button>
@@ -355,7 +366,7 @@ export const UploadStatusIndicator: React.FC = () => {
                       {task.thumbnailUrl && (
                         <img
                           src={task.thumbnailUrl}
-                          alt=""
+                          alt={task.itemTitle || (language === "en" ? "Uploaded item thumbnail" : "Miniatura do objeto enviado")}
                           className="w-9 h-9 rounded-lg object-cover border border-neutral-200 dark:border-neutral-700 shrink-0"
                           referrerPolicy="no-referrer"
                         />
@@ -368,7 +379,7 @@ export const UploadStatusIndicator: React.FC = () => {
                           {getStatusBadge(task.status)}
                         </div>
 
-                        <p className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                        <p className="text-[11px] text-neutral-600 dark:text-neutral-400 mt-0.5">
                           {task.statusMessage}
                         </p>
 

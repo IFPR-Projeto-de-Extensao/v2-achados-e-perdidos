@@ -1,56 +1,25 @@
 import { getAdminFirestore } from "../_lib/firebaseAdmin.js";
 import { applySecurityHeaders } from "../_lib/securityHeaders.js";
+import { applyEndpointCorsPolicy } from "../_lib/corsPolicy.js";
+import { redactLogMessage } from "../_lib/logRedaction.js";
+import {
+  checkDistributedAnalyticsRateLimit,
+  extractTransientClientIp,
+  persistSanitizedAnalyticsEvent,
+  validateAndSanitizeAnalyticsPayload,
+  type SanitizedAnalyticsEvent,
+} from "../_lib/analyticsSecurity.js";
 
-function sanitizeBoundedParams(raw: unknown): Record<string, string | number | boolean> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const result: Record<string, string | number | boolean> = {};
-  let count = 0;
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (count >= 20) break;
-    const cleanKey = k.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 64);
-    if (!cleanKey || cleanKey === "__proto__" || cleanKey === "constructor" || cleanKey === "prototype") continue;
-    if (typeof v === "string") {
-      result[cleanKey] = v.slice(0, 200);
-      count++;
-    } else if (typeof v === "number" && Number.isFinite(v)) {
-      result[cleanKey] = v;
-      count++;
-    } else if (typeof v === "boolean") {
-      result[cleanKey] = v;
-      count++;
-    }
-  }
-  if (JSON.stringify(result).length > 2048) {
-    const compact: Record<string, string | number | boolean> = {};
-    let total = 2;
-    for (const [k, v] of Object.entries(result)) {
-      const len = JSON.stringify(k).length + JSON.stringify(v).length + 3;
-      if (total + len > 2048) break;
-      compact[k] = v;
-      total += len;
-    }
-    return compact;
-  }
-  return result;
-}
-
-// In-memory telemetry buffer for warm container invocations
-const serverlessAnalyticsEvents: Array<{
-  eventName: string;
-  params?: any;
-  timestamp: string;
-  url?: string;
-  ip?: string;
-  userAgent?: string;
-}> = [];
+// In-memory telemetry buffer for warm container invocations (privacy-sanitized only)
+const serverlessAnalyticsEvents: SanitizedAnalyticsEvent[] = [];
 
 async function parseBody(req: any): Promise<any> {
-  if (req.body) {
+  if (req.body !== undefined) {
     if (typeof req.body === "string") {
       try {
         return JSON.parse(req.body);
       } catch {
-        return {};
+        return null;
       }
     }
     if (typeof req.body === "object") return req.body;
@@ -64,104 +33,106 @@ async function parseBody(req: any): Promise<any> {
       try {
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
-        resolve({});
+        resolve(null);
       }
     });
-    req.on("error", () => resolve({}));
+    req.on("error", () => resolve(null));
   });
-}
-
-function getClientIp(req: any): string {
-  const forwarded = req.headers?.["x-forwarded-for"];
-  if (forwarded) {
-    const ips = typeof forwarded === "string" ? forwarded.split(",") : forwarded;
-    return ips[0]?.trim() || "127.0.0.1";
-  }
-  return req.headers?.["x-real-ip"] || req.socket?.remoteAddress || "127.0.0.1";
 }
 
 export default async function handler(req: any, res: any) {
   applySecurityHeaders(res, process.env.NODE_ENV === "production");
 
-  // CORS Headers
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
+  const corsResult = applyEndpointCorsPolicy(req, res, {
+    policyClass: "AUTHENTICATED_OR_TELEMETRY",
+    methods: "POST, OPTIONS",
+  });
+
+  if (!corsResult.allowed) {
+    return res.status(corsResult.statusCode || 403).json({
+      success: false,
+      code: corsResult.code || "CORS_ORIGIN_FORBIDDEN",
+      error: corsResult.error || "Origem não autorizada.",
+    });
+  }
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {
     return res.status(405).json({
       success: false,
+      code: "METHOD_NOT_ALLOWED",
       error: "Método não permitido. Utilize POST para registrar eventos analíticos.",
     });
   }
 
   try {
+    const firestore = getAdminFirestore();
+
+    // 1. Distributed anti-flooding rate limit (keyed strictly by non-reversible HMAC hash; raw IP never stored/returned)
+    const rateLimit = await checkDistributedAnalyticsRateLimit({
+      transientClientIp: extractTransientClientIp(req),
+      firestore,
+    });
+
+    if (!rateLimit.allowed) {
+      res.setHeader("Retry-After", String(rateLimit.retryAfterSeconds));
+      return res.status(429).json({
+        success: false,
+        code: "ANALYTICS_RATE_LIMITED",
+        error: "Limite temporário de envio de telemetria atingido. Aguarde antes de tentar novamente.",
+      });
+    }
+
+    // 2. Strict payload validation BEFORE any counter/storage write
     const body = await parseBody(req);
-    const { eventName, params, timestamp, url, userAgent } = body || {};
+    const validation = validateAndSanitizeAnalyticsPayload(
+      body,
+      typeof req.headers?.["user-agent"] === "string" ? req.headers["user-agent"] : undefined
+    );
 
-    if (!eventName || typeof eventName !== "string" || eventName.trim().length === 0 || eventName.length > 100) {
-      return res.status(400).json({
+    if (!("event" in validation)) {
+      return res.status(validation.statusCode).json({
         success: false,
-        error: "Nome do evento ('eventName') inválido ou ausente.",
+        code: validation.code,
+        error: validation.error,
       });
     }
 
-    const sanitizedEventName = eventName.trim().replace(/[^a-zA-Z0-9_-]/g, "");
-    if (!sanitizedEventName) {
-      return res.status(400).json({
-        success: false,
-        error: "Nome do evento contém apenas caracteres inválidos.",
-      });
-    }
+    const sanitizedEvent = validation.event;
 
-    const safeParams = sanitizeBoundedParams(params);
-    const safeTimestamp =
-      timestamp && typeof timestamp === "string" && !isNaN(Date.parse(timestamp))
-        ? timestamp
-        : new Date().toISOString();
-    const safeUrl = typeof url === "string" ? url.substring(0, 300) : "";
-    const clientIp = getClientIp(req);
-    const safeUserAgent = typeof userAgent === "string" ? userAgent.substring(0, 200) : (req.headers?.["user-agent"] || "").substring(0, 200);
-
-    const eventRecord = {
-      eventName: sanitizedEventName,
-      params: safeParams,
-      timestamp: safeTimestamp,
-      url: safeUrl,
-      ip: clientIp,
-      userAgent: safeUserAgent,
-    };
-
-    serverlessAnalyticsEvents.unshift(eventRecord);
+    serverlessAnalyticsEvents.unshift(sanitizedEvent);
     if (serverlessAnalyticsEvents.length > 200) {
       serverlessAnalyticsEvents.pop();
     }
 
-    // Persist real analytics record to Firestore if available
-    const firestore = getAdminFirestore();
+    // 3. Persist strictly minimized, non-identifying analytics record to Firestore via shared helper
     if (firestore) {
       try {
-        const eventDocId = `evt-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-        await firestore.collection("analytics_events").doc(eventDocId).set(eventRecord);
+        await persistSanitizedAnalyticsEvent(firestore, sanitizedEvent);
       } catch (fsErr: any) {
-        // Non-blocking firestore write
-        console.warn("[Analytics Track API] Aviso ao persistir no Firestore:", fsErr?.message || fsErr);
+        console.warn(
+          "[Analytics Track API] Aviso ao persistir no Firestore:",
+          redactLogMessage(fsErr?.message || fsErr)
+        );
       }
     }
 
     return res.status(200).json({
       success: true,
-      logged: eventRecord,
+      eventName: sanitizedEvent.eventName,
+      path: sanitizedEvent.path,
+      deviceCategory: sanitizedEvent.deviceCategory,
+      timestamp: sanitizedEvent.timestamp,
     });
   } catch (err: any) {
-    console.error("[Analytics Track API Fatal Error]:", err?.message || err);
-    return res.status(200).json({
-      success: true,
-      warning: "Telemetria processada em modo de segurança.",
+    console.error("[Analytics Track API Fatal Error]:", redactLogMessage(err?.message || err));
+    return res.status(500).json({
+      success: false,
+      code: "ANALYTICS_INTERNAL_ERROR",
+      error: "Erro interno ao registrar telemetria.",
     });
   }
 }

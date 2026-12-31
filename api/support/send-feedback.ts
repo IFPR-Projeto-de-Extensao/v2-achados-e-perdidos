@@ -6,6 +6,8 @@ import {
   getAdminFirestore,
   getFirebaseAdminCredentialDiagnostics,
 } from "../_lib/firebaseAdmin.js";
+import { applyEndpointCorsPolicy } from "../_lib/corsPolicy.js";
+import { redactLogMessage } from "../_lib/logRedaction.js";
 
 const HTML_ESCAPE_MAP: Record<string, string> = {
   "&": "&amp;",
@@ -174,11 +176,70 @@ function buildProtocol(clientRequestId: string | null, nowMs: number): string {
 }
 
 function sanitizeErrorForLog(raw: unknown): string {
-  return String(raw || "Erro desconhecido")
-    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
-    .replace(/[\r\n]+/g, " ")
-    .trim()
-    .slice(0, 300);
+  return redactLogMessage(raw || "Erro desconhecido").replace(/[\r\n]+/g, " ").trim().slice(0, 300);
+}
+
+export interface MinimizedClientDiagnostics {
+  screen?: string;
+  currentPath?: string;
+  online?: boolean;
+  language?: string;
+  clientFamily?: string;
+}
+
+function classifyClientFamily(rawUserAgent: unknown): string | undefined {
+  if (typeof rawUserAgent !== "string" || !rawUserAgent.trim()) return undefined;
+  const ua = rawUserAgent.toLowerCase();
+  if (ua.includes("android")) return "Mobile / Android";
+  if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("ipod")) return "Mobile / iOS";
+  if (ua.includes("edg/")) return "Desktop / Edge";
+  if (ua.includes("firefox/")) return "Desktop / Firefox";
+  if (ua.includes("chrome/") && !ua.includes("chromium/")) return "Desktop / Chrome";
+  if (ua.includes("safari/") && !ua.includes("chrome/")) return "Desktop / Safari";
+  if (ua.includes("mobile")) return "Mobile";
+  return "Web";
+}
+
+/**
+ * Minimiza diagnósticos técnicos do cliente antes do envio a serviços externos
+ * (SMTP/Discord) e persistência (RISK-02):
+ * - Remove IP bruto, X-Forwarded-For, remoteAddress e User-Agent completo.
+ * - Remove query strings de currentPath.
+ * - Preserva apenas metadados técnicos mínimos (tela, rota base, conectividade, idioma e família do cliente).
+ */
+export function minimizeSupportClientDiagnostics(
+  rawDiagnostics: unknown
+): MinimizedClientDiagnostics | undefined {
+  if (!rawDiagnostics || typeof rawDiagnostics !== "object" || Array.isArray(rawDiagnostics)) {
+    return undefined;
+  }
+  const src = rawDiagnostics as Record<string, unknown>;
+  const out: MinimizedClientDiagnostics = {};
+
+  if (typeof src.screen === "string" && /^\d{2,5}x\d{2,5}$/.test(src.screen.trim())) {
+    out.screen = src.screen.trim();
+  }
+  if (typeof src.currentPath === "string" && src.currentPath.trim()) {
+    const pathOnly = src.currentPath.trim().split("#")[0].split("?")[0];
+    if (pathOnly) {
+      out.currentPath = pathOnly.slice(0, 120);
+    }
+  }
+  if (typeof src.online === "boolean") {
+    out.online = src.online;
+  }
+  if (typeof src.language === "string" && /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/.test(src.language.trim())) {
+    out.language = src.language.trim();
+  }
+  const clientFamily =
+    typeof src.clientFamily === "string" && src.clientFamily.trim()
+      ? src.clientFamily.trim().slice(0, 40)
+      : classifyClientFamily(src.userAgent);
+  if (clientFamily) {
+    out.clientFamily = clientFamily;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function createSmtpTransporter(): Transporter | null {
@@ -375,7 +436,7 @@ Mensagem:
 ${ticket.message}
 
 Diagnósticos do Cliente:
-${JSON.stringify(ticket.clientDiagnostics || {}, null, 2)}
+${JSON.stringify(minimizeSupportClientDiagnostics(ticket.clientDiagnostics) || {}, null, 2)}
 `;
 
   const htmlBody = buildSupportEmailHtml(ticket, destinationEmail);
@@ -458,6 +519,35 @@ function getDiscordFeedbackWebhookUrl(): string {
   ).trim();
 }
 
+export function maskSenderNameForDiscord(name: unknown): string {
+  const clean = String(name || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "Não informado";
+  const parts = clean.split(" ").filter(Boolean);
+  if (parts.length === 1) {
+    const word = parts[0];
+    return word.length <= 2 ? `${word[0]}*` : `${word[0]}${"*".repeat(Math.min(5, word.length - 1))}`;
+  }
+  const first = parts[0];
+  const restInitials = parts
+    .slice(1, 3)
+    .map((p) => `${p[0].toUpperCase()}.`)
+    .join(" ");
+  return `${first} ${restInitials}`.trim();
+}
+
+export function maskEmailForDiscord(email: unknown): string {
+  const clean = String(email || "").trim();
+  if (!clean) return "Não informado";
+  const parts = clean.split("@");
+  if (parts.length !== 2) return "[e-mail oculto]";
+  const [local, domain] = parts;
+  if (!local || !domain) return "[e-mail oculto]";
+  if (local.length <= 2) {
+    return `${local[0]}*@${domain}`;
+  }
+  return `${local[0]}${"*".repeat(Math.min(6, local.length - 2))}${local[local.length - 1]}@${domain}`;
+}
+
 export async function sendFeedbackToDiscord(
   ticket: {
     protocol: string;
@@ -528,21 +618,23 @@ export async function sendFeedbackToDiscord(
     } catch {}
 
     const fields: Array<{ name: string; value: string; inline?: boolean }> = [
-      { name: "👤 Usuário", value: ticket.name || "Não informado", inline: true },
-      { name: "📧 E-mail", value: ticket.email || "Não informado", inline: true },
+      { name: "👤 Usuário", value: maskSenderNameForDiscord(ticket.name), inline: true },
+      { name: "📧 E-mail", value: maskEmailForDiscord(ticket.email), inline: true },
       { name: "🏷️ Tipo de Feedback", value: `${cat.emoji} ${cat.label}`, inline: true },
       { name: "⚡ Prioridade", value: priorityLabel, inline: true },
       { name: "📋 Protocolo", value: `\`${ticket.protocol}\``, inline: true },
       { name: "🕒 Data e Hora", value: dateFormatted, inline: true },
     ];
 
-    if (ticket.clientDiagnostics && typeof ticket.clientDiagnostics === "object") {
+    const safeDiagnostics = minimizeSupportClientDiagnostics(ticket.clientDiagnostics);
+    if (safeDiagnostics) {
       const diagParts = [
-        ticket.clientDiagnostics.screen ? `🖥️ Tela: ${ticket.clientDiagnostics.screen}` : null,
-        ticket.clientDiagnostics.currentPath ? `📍 Rota: \`${ticket.clientDiagnostics.currentPath}\`` : null,
-        typeof ticket.clientDiagnostics.online === "boolean"
-          ? `📶 Conexão: ${ticket.clientDiagnostics.online ? "Online" : "Offline"}`
+        safeDiagnostics.screen ? `🖥️ Tela: ${safeDiagnostics.screen}` : null,
+        safeDiagnostics.currentPath ? `📍 Rota: \`${safeDiagnostics.currentPath}\`` : null,
+        typeof safeDiagnostics.online === "boolean"
+          ? `📶 Conexão: ${safeDiagnostics.online ? "Online" : "Offline"}`
           : null,
+        safeDiagnostics.clientFamily ? `🌐 Cliente: ${safeDiagnostics.clientFamily}` : null,
       ].filter(Boolean);
 
       if (diagParts.length > 0) {
@@ -556,7 +648,6 @@ export async function sendFeedbackToDiscord(
 
     const discordPayload = {
       username: "IFPR Achados e Perdidos - Feedback",
-      avatar_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/life-buoy.png",
       embeds: [
         {
           title: `${cat.emoji} [${cat.label}] ${ticket.subject}`.substring(0, 256),
@@ -564,7 +655,7 @@ export async function sendFeedbackToDiscord(
           color: cat.color,
           fields,
           footer: {
-            text: "IFPR Campus Ivaiporã • Central de Atendimento & Feedback",
+            text: "IFPR Campus Ivaiporã • Central de Atendimento & Feedback (dados completos via protocolo interno/SMTP)",
           },
           timestamp: ticket.timestamp,
         },
@@ -586,8 +677,11 @@ export async function sendFeedbackToDiscord(
     );
 
     if (!response.ok) {
-      const errText = await response.text().catch(() => "N/A");
-      console.warn(`[Discord Feedback Warning] Resposta HTTP ${response.status} do Webhook:`, errText);
+      const errText = await response.text().catch(() => "");
+      const safeStatusText = redactLogMessage(response.statusText || "");
+      console.warn(
+        `[Discord Feedback Warning] Resposta HTTP ${response.status}${safeStatusText ? ` (${safeStatusText})` : ""} do Webhook (body omitido por privacidade; ${errText.length} bytes).`
+      );
       return { sent: false, status: "HTTP_ERROR" };
     }
 
@@ -782,6 +876,7 @@ export async function executeSupportFeedback(
     `[Feedback API Diagnostics] Request received - Protocol: ${ticketProtocol}, Category: ${category || "FEEDBACK"}, Context: ${authContext}`
   );
 
+  const safeDiagnostics = minimizeSupportClientDiagnostics(clientDiagnostics);
   const ticketPayload = {
     protocol: ticketProtocol,
     name: trimmedName.substring(0, 100),
@@ -791,7 +886,7 @@ export async function executeSupportFeedback(
     message: trimmedMessage.substring(0, 4000),
     priority: String(priority || "MEDIA"),
     timestamp,
-    clientDiagnostics,
+    clientDiagnostics: safeDiagnostics,
   };
 
   // Run SMTP and Discord IN PARALLEL so slow/hung SMTP never blocks Discord
@@ -1015,13 +1110,28 @@ async function parseBody(req: any): Promise<FeedbackRequestBody> {
 export default async function handler(req: any, res: any) {
   applySecurityHeaders(res, process.env.NODE_ENV === "production");
 
-  // CORS Headers
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
+  const corsResult = applyEndpointCorsPolicy(req, res, {
+    policyClass: "AUTHENTICATED_OR_TELEMETRY",
+    methods: "POST, OPTIONS",
+  });
+
+  if (!corsResult.allowed) {
+    return res.status(corsResult.statusCode || 403).json({
+      success: false,
+      deliveryOutcome: "FAILED",
+      code: corsResult.code || "CORS_ORIGIN_FORBIDDEN",
+      error: corsResult.error || "Origem não autorizada.",
+      smtpDispatched: false,
+      smtpStatus: "PENDING_SMTP_CONFIG",
+      smtpMessageId: null,
+      discordDispatched: false,
+      discordStatus: "NOT_CONFIGURED",
+      ticketPersisted: false,
+    });
+  }
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {

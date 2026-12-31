@@ -100,65 +100,165 @@ export async function getFCMInstance(): Promise<Messaging | null> {
 }
 
 /**
- * Requests browser permission and generates / persists the FCM Token for the user
+ * Returns the configured Firebase Web Push VAPID public key from environment variables.
+ * Never falls back to hardcoded sample keys.
+ */
+export function getFCMVapidKey(): string {
+  try {
+    if (typeof import.meta !== "undefined" && typeof import.meta.env?.VITE_FIREBASE_VAPID_KEY === "string") {
+      return import.meta.env.VITE_FIREBASE_VAPID_KEY.trim();
+    }
+    if (typeof process !== "undefined" && typeof process.env?.VITE_FIREBASE_VAPID_KEY === "string") {
+      return process.env.VITE_FIREBASE_VAPID_KEY.trim();
+    }
+  } catch (_) {}
+  return "";
+}
+
+/**
+ * Checks whether a real Web Push VAPID key is configured for FCM subscriptions.
+ */
+export function isFCMConfigured(): boolean {
+  return getFCMVapidKey().length > 0;
+}
+
+const KNOWN_SYNTHETIC_FCM_PREFIXES = [
+  "fcm_ifpr_",
+  "fcm_sim_",
+  "fcm_mock_",
+  "fcm_fake_",
+  "mock_fcm_",
+  "fake_fcm_",
+  "test_fcm_",
+] as const;
+
+const FCM_TOKEN_ALLOWED_CHARS = /^[A-Za-z0-9_.:-]+$/;
+const MIN_REAL_FCM_TOKEN_LENGTH = 20;
+
+/**
+ * Detects synthetic/legacy placeholder FCM tokens that must never count as real subscriptions.
+ * Does not classify non-strings, empty strings, or valid real FCM tokens as synthetic.
+ */
+export function isSyntheticFCMToken(token: string | null | undefined): boolean {
+  if (typeof token !== "string") return false;
+  const normalized = token.trim().toLowerCase();
+  if (!normalized) return false;
+  return KNOWN_SYNTHETIC_FCM_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+/**
+ * Validates whether a token string can represent a real FCM Web Push registration token.
+ * Rejects empty, whitespace-containing, malformed, too-short, or known synthetic tokens.
+ */
+export function isValidFCMToken(token: string | null | undefined): boolean {
+  if (typeof token !== "string") return false;
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  if (trimmed.length < MIN_REAL_FCM_TOKEN_LENGTH) return false;
+  if (/\s/.test(trimmed)) return false;
+  if (!FCM_TOKEN_ALLOWED_CHARS.test(trimmed)) return false;
+  if (isSyntheticFCMToken(trimmed)) return false;
+  return true;
+}
+
+/**
+ * Requests browser permission and generates / persists a REAL FCM Token for the user.
+ * Never generates synthetic tokens or marks fcmSubscribed=true when Web Push is unavailable.
  */
 export async function requestFCMPermissionAndToken(currentUser: User): Promise<{
   success: boolean;
   token: string;
   permission: NotificationPermission;
+  unavailable?: boolean;
+  reason?: string;
 }> {
   if (typeof window === "undefined" || !("Notification" in window)) {
     return {
       success: false,
       token: "",
       permission: "denied",
+      unavailable: true,
+      reason: "Este navegador ou ambiente não oferece suporte a notificações push.",
+    };
+  }
+
+  const vapidKey = getFCMVapidKey();
+  if (!vapidKey) {
+    return {
+      success: false,
+      token: "",
+      permission: Notification.permission,
+      unavailable: true,
+      reason:
+        "Notificações push em segundo plano (Web Push/FCM) não estão configuradas neste ambiente (chave VAPID ausente). Os alertas internos no aplicativo continuam funcionando normalmente.",
     };
   }
 
   try {
     const permission = await Notification.requestPermission();
     if (permission !== "granted") {
-      return { success: false, token: "", permission };
+      return {
+        success: false,
+        token: "",
+        permission,
+        reason: "Permissão de notificações não concedida no navegador.",
+      };
     }
 
-    let token = "";
     const messaging = await getFCMInstance();
+    if (!messaging) {
+      return {
+        success: false,
+        token: "",
+        permission,
+        unavailable: true,
+        reason: "Firebase Cloud Messaging não está disponível neste navegador ou contexto.",
+      };
+    }
 
-    if (messaging) {
+    let swRegistration: ServiceWorkerRegistration | undefined;
+    if ("serviceWorker" in navigator) {
       try {
-        // Bind to the unified authoritative PWA Service Worker
-        let swRegistration: ServiceWorkerRegistration | undefined;
-        if ("serviceWorker" in navigator) {
-          try {
-            swRegistration = await navigator.serviceWorker.ready;
-          } catch (_) {
-            // Non-blocking fallback if SW is in sandbox
-          }
-        }
-
-        // VAPID Public Key for Web Push (IFPR / Firebase Web Push)
-        const vapidKey = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZ_WJJn_9tghPvPGQn5UzVmxuvZ4qV1v0Z0K7wM";
-
-        token = await getToken(messaging, {
-          vapidKey,
-          serviceWorkerRegistration: swRegistration,
-        });
-      } catch (err) {
-        console.warn("[FCM Notice] VAPID Key token generation fallback:", err);
+        swRegistration = await navigator.serviceWorker.ready;
+      } catch (_) {
+        // Non-blocking fallback when SW is unavailable
       }
     }
 
-    if (!token) {
-      // Deterministic synthetic FCM token for sandboxed iframe environments
-      token = `fcm_ifpr_${currentUser.id}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    let token = "";
+    try {
+      token = await getToken(messaging, {
+        vapidKey,
+        serviceWorkerRegistration: swRegistration,
+      });
+    } catch (err) {
+      console.warn("[FCM Notice] Falha real ao obter token FCM:", err);
+      return {
+        success: false,
+        token: "",
+        permission,
+        unavailable: true,
+        reason: "Não foi possível registrar o dispositivo no serviço Web Push/FCM.",
+      };
     }
 
-    // Persist FCM subscription in Firestore
+    const normalizedToken = typeof token === "string" ? token.trim() : "";
+    if (!isValidFCMToken(normalizedToken)) {
+      return {
+        success: false,
+        token: "",
+        permission,
+        unavailable: true,
+        reason: "O serviço Web Push/FCM não retornou um token válido para este dispositivo.",
+      };
+    }
+
+    // Persist ONLY real FCM subscription in Firestore
     const subscriptionRecord: FCMSubscriptionRecord = {
       userId: currentUser.id,
       userEmail: currentUser.email,
       userName: currentUser.name,
-      fcmToken: token,
+      fcmToken: normalizedToken,
       subscribedAt: new Date().toISOString(),
       userAgent: navigator.userAgent,
       active: true,
@@ -169,35 +269,54 @@ export async function requestFCMPermissionAndToken(currentUser: User): Promise<{
       lastActiveTimestamp: new Date().toISOString(),
     };
 
-    if (db) {
-      try {
-        const userRef = doc(db, "users", currentUser.id);
-        await setDoc(userRef, {
-          fcmToken: token,
-          fcmSubscribed: true,
-          fcmSubscribedAt: subscriptionRecord.subscribedAt,
-          fcmNotificationsEnabled: true,
-        }, { merge: true });
-
-        const tokenRef = doc(db, "fcm_subscriptions", currentUser.id);
-        await setDoc(tokenRef, subscriptionRecord, { merge: true });
-      } catch (firestoreErr) {
-        handleFirestoreError(firestoreErr, OperationType.WRITE, `fcm_subscriptions/${currentUser.id}`);
-      }
+    if (!db) {
+      return {
+        success: false,
+        token: "",
+        permission,
+        unavailable: true,
+        reason: "Banco de dados indisponível para registrar a inscrição push.",
+      };
     }
 
-    // Save in localStorage as offline cache
-    localStorage.setItem(`ifpr_fcm_token_${currentUser.id}`, token);
+    try {
+      const userRef = doc(db, "users", currentUser.id);
+      await setDoc(userRef, {
+        fcmToken: normalizedToken,
+        fcmSubscribed: true,
+        fcmSubscribedAt: subscriptionRecord.subscribedAt,
+        fcmNotificationsEnabled: true,
+      }, { merge: true });
+
+      const tokenRef = doc(db, "fcm_subscriptions", currentUser.id);
+      await setDoc(tokenRef, subscriptionRecord, { merge: true });
+    } catch (firestoreErr) {
+      handleFirestoreError(firestoreErr, OperationType.WRITE, `fcm_subscriptions/${currentUser.id}`);
+      return {
+        success: false,
+        token: "",
+        permission,
+        reason: "Não foi possível salvar a inscrição de notificações push no servidor.",
+      };
+    }
+
+    // Save real token in localStorage as cache
+    localStorage.setItem(`ifpr_fcm_token_${currentUser.id}`, normalizedToken);
     localStorage.setItem(`ifpr_fcm_active_${currentUser.id}`, "true");
     localStorage.setItem(`ifpr_fcm_matches_enabled_${currentUser.id}`, "true");
 
     vibrateSuccess();
     playNotificationChime();
 
-    return { success: true, token, permission };
+    return { success: true, token: normalizedToken, permission };
   } catch (err) {
     console.error("Erro ao assinar FCM:", err);
-    return { success: false, token: "", permission: "denied" };
+    return {
+      success: false,
+      token: "",
+      permission: "denied",
+      reason: "Ocorreu um erro ao tentar ativar as notificações push.",
+    };
   }
 }
 
@@ -307,8 +426,20 @@ export async function sendRealtimeMatchPushAlert(payload: MatchPushPayload): Pro
  * Checks if the user is currently subscribed to FCM push alerts
  */
 export function checkFCMSubscriptionStatus(userId: string): boolean {
-  if (typeof window === "undefined") return false;
-  return localStorage.getItem(`ifpr_fcm_active_${userId}`) === "true";
+  if (typeof window === "undefined" || !userId) return false;
+  if (!isFCMConfigured()) return false;
+  try {
+    if (typeof localStorage === "undefined") return false;
+    const active = localStorage.getItem(`ifpr_fcm_active_${userId}`) === "true";
+    if (!active) return false;
+    const storedToken = localStorage.getItem(`ifpr_fcm_token_${userId}`);
+    if (!isValidFCMToken(storedToken)) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

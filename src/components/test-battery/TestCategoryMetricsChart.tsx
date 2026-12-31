@@ -407,10 +407,11 @@ export const TestCategoryMetricsChart: React.FC<TestCategoryMetricsChartProps> =
 
           <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
             {categoryMetrics.map((cat) => (
-              <div
+              <button
                 key={cat.category}
+                type="button"
                 onClick={() => onFilterByCategory && onFilterByCategory(cat.category)}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all hover:scale-[1.01] ${
+                className={`w-full text-left p-3.5 rounded-xl border cursor-pointer transition-all hover:scale-[1.01] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
                   darkMode
                     ? "bg-neutral-800/60 hover:bg-neutral-800 border-neutral-700"
                     : "bg-neutral-50 hover:bg-neutral-100 border-neutral-200"
@@ -464,7 +465,7 @@ export const TestCategoryMetricsChart: React.FC<TestCategoryMetricsChartProps> =
                     <span className="text-amber-600 dark:text-amber-400">⋯ {cat.pending}</span>
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -520,10 +521,11 @@ export const TestCategoryMetricsChart: React.FC<TestCategoryMetricsChartProps> =
               </div>
             ) : (
               participantMetrics.map((p) => (
-                <div
+                <button
                   key={p.participantId}
+                  type="button"
                   onClick={() => onFilterByTester && onFilterByTester(p.email)}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all hover:scale-[1.01] ${
+                  className={`w-full text-left p-3.5 rounded-xl border cursor-pointer transition-all hover:scale-[1.01] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
                     darkMode
                       ? "bg-neutral-800/60 hover:bg-neutral-800 border-neutral-700"
                       : "bg-neutral-50 hover:bg-neutral-100 border-neutral-200"
@@ -564,7 +566,7 @@ export const TestCategoryMetricsChart: React.FC<TestCategoryMetricsChartProps> =
                       <span className="text-amber-600 dark:text-amber-400">{l("Pend:", "Pend:")} {p.pendingCount}</span>
                     </div>
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>

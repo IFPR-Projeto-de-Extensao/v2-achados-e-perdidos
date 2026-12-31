@@ -83,24 +83,65 @@ export const ITEM_CATEGORY_MAP: Record<string, { label: string; icon: string; ba
   outros: { label: "Outros Objetos", icon: "📦", badge: "Outros" },
 };
 
+const EMAIL_PII_PATTERN = /[^\s@]+@[^\s@]+\.[^\s@]+/gi;
+const PHONE_PII_PATTERN =
+  /(?:\+?55[\s().-]*)?(?:\(?[1-9]\d\)?[\s.-]*)(?:9\d{4}[\s.-]?\d{4}|[2-9]\d{3}[\s.-]+\d{4})|(?:^|[^\d])(?:[1-9]\d9\d{8}|[1-9]\d[2-9]\d{7}|[2-9]\d{3}[\s.-]\d{4}|9\d{4}[\s.-]?\d{4})(?=$|[^\d])/g;
+const CPF_PII_PATTERN = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g;
+const RG_PII_PATTERN = /\b(?:rg[:\s#-]*[\d.xX-]{5,14}|\d{1,2}\.\d{3}\.\d{3}-[\dXx])\b/gi;
+const EXTERNAL_LUCIDE_ICON_BLOCKLIST = /raw\.githubusercontent\.com\/lucide-icons|lucide-icons\/lucide/i;
+
 /**
- * Sanitizes and masks personal identifiable information (PII) like emails or sensitive phone numbers
+ * Deriva exclusivamente um rótulo institucional seguro a partir do papel do perfil,
+ * impedindo que nomes civis completos (inclusive em registros legados) sejam enviados
+ * para canais externos do Discord.
+ */
+export function resolveInstitutionalRegistrar(role?: unknown): string {
+  const normalizedRole = typeof role === "string" ? role.trim().toUpperCase() : "";
+  if (normalizedRole === "ADMIN") return "Administração IFPR";
+  if (normalizedRole === "SERVIDOR") return "Servidor IFPR";
+  if (normalizedRole === "ALUNO") return "Comunidade Acadêmica IFPR";
+  if (normalizedRole === "INTRUSO") return "Comunidade Externa";
+  return "Comunidade IFPR";
+}
+
+/**
+ * Rejeita URLs não-HTTP(S) e ícones externos bloqueados (ex.: raw.githubusercontent.com/lucide-icons).
+ */
+export function isSafeDiscordMediaUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (EXTERNAL_LUCIDE_ICON_BLOCKLIST.test(trimmed)) return false;
+  return true;
+}
+
+/**
+ * Sanitizes and redacts personal identifiable information (PII):
+ * emails, Brazilian phones, CPF, and RG.
  */
 export function sanitizePii(text?: string | null): string {
   if (!text) return "";
-  let clean = String(text).trim();
+  const clean = String(text).trim();
+  if (!clean) return "";
+  EMAIL_PII_PATTERN.lastIndex = 0;
+  PHONE_PII_PATTERN.lastIndex = 0;
+  CPF_PII_PATTERN.lastIndex = 0;
+  RG_PII_PATTERN.lastIndex = 0;
+  return clean
+    .replace(EMAIL_PII_PATTERN, "[contato privado]")
+    .replace(PHONE_PII_PATTERN, (match) => {
+      const leadingBoundary = /^[^\d+]/.test(match) ? match[0] : "";
+      return `${leadingBoundary}[telefone privado]`;
+    })
+    .replace(CPF_PII_PATTERN, "[documento privado]")
+    .replace(RG_PII_PATTERN, "[documento privado]");
+}
 
-  // Mask email addresses (e.g. j***o@estudante.ifpr.edu.br)
-  clean = clean.replace(/([a-zA-Z0-9_\-.+]+)@([a-zA-Z0-9_\-.]+)/g, (_match, user, domain) => {
-    if (user.length <= 2) return `${user[0]}*@${domain}`;
-    const masked = `${user[0]}${"*".repeat(Math.max(1, user.length - 2))}${user[user.length - 1]}`;
-    return `${masked}@${domain}`;
-  });
-
-  // Mask CPF or Brazilian national IDs if accidentally included
-  clean = clean.replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, "***.***.***-**");
-
-  return clean;
+export function sanitizeProtocolField(rawProtocol: unknown): string | null {
+  if (typeof rawProtocol !== "string") return null;
+  const cleaned = rawProtocol.replace(/[`\r\n\0]/g, "").trim();
+  if (!cleaned || cleaned.toUpperCase() === "N/A") return null;
+  return sanitizePii(cleaned).substring(0, 80) || null;
 }
 
 /**
@@ -247,24 +288,18 @@ export function buildNovosAchadosEmbed(item: FoundItemPayload): DiscordWebhookPa
     },
   ];
 
-  // Extrai e formata o nome do usuário SOMENTE se estiver presente no registro
-  const rawRegistrar = item.registeredByName || item.userName || item.authorName || item.createdByName;
-  if (rawRegistrar && typeof rawRegistrar === "string" && rawRegistrar.trim()) {
-    const cleanRegistrar = sanitizePii(rawRegistrar.trim()).substring(0, 100);
-    const roleLabel = item.registeredByRole && typeof item.registeredByRole === "string" && item.registeredByRole.trim()
-      ? ` (${item.registeredByRole.trim()})`
-      : "";
-    fields.push({
-      name: "👤 Registrado Por",
-      value: `${cleanRegistrar}${roleLabel}`,
-      inline: true,
-    });
-  }
+  // Usa exclusivamente rótulo institucional por papel (nunca nome civil)
+  fields.push({
+    name: "👤 Registrado Por",
+    value: resolveInstitutionalRegistrar(item.registeredByRole),
+    inline: true,
+  });
 
-  // Extrai e formata o número do protocolo SOMENTE se estiver presente no registro
-  const rawProtocol = item.qrCodeId || item.protocolNumber || item.protocol || item.id;
-  if (rawProtocol && typeof rawProtocol === "string" && rawProtocol.trim() && rawProtocol.trim().toUpperCase() !== "N/A") {
-    const cleanProtocol = rawProtocol.trim().substring(0, 80);
+  // Extrai e sanitiza o número do protocolo SOMENTE se estiver presente no registro
+  const cleanProtocol = sanitizeProtocolField(
+    item.qrCodeId || item.protocolNumber || item.protocol || item.id
+  );
+  if (cleanProtocol) {
     fields.push({
       name: "📋 Número / Protocolo",
       value: `\`${cleanProtocol}\``,
@@ -301,19 +336,17 @@ export function buildNovosAchadosEmbed(item: FoundItemPayload): DiscordWebhookPa
     fields,
     footer: {
       text: "IFPR Campus Ivaiporã • Central de Achados e Perdidos • Evento Registrado",
-      icon_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/shield-check.png",
     },
     timestamp: databaseIsoTimestamp,
   };
 
-  // Safe HTTP/HTTPS image URL inclusion
-  if (item.imageUrl && (item.imageUrl.startsWith("http://") || item.imageUrl.startsWith("https://"))) {
-    embed.image = { url: item.imageUrl };
+  // Safe HTTP/HTTPS image URL inclusion (excludes external Lucide icon URLs)
+  if (isSafeDiscordMediaUrl(item.imageUrl)) {
+    embed.image = { url: item.imageUrl.trim() };
   }
 
   return {
     username: "IFPR Achados e Perdidos • #novos-achados",
-    avatar_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/package-search.png",
     embeds: [embed],
   };
 }
@@ -361,24 +394,18 @@ export function buildNovasPerdasEmbed(item: FoundItemPayload): DiscordWebhookPay
     },
   ];
 
-  // Extrai e formata o nome do usuário SOMENTE se estiver presente no registro
-  const rawRegistrar = item.registeredByName || item.userName || item.authorName || item.createdByName;
-  if (rawRegistrar && typeof rawRegistrar === "string" && rawRegistrar.trim()) {
-    const cleanRegistrar = sanitizePii(rawRegistrar.trim()).substring(0, 100);
-    const roleLabel = item.registeredByRole && typeof item.registeredByRole === "string" && item.registeredByRole.trim()
-      ? ` (${item.registeredByRole.trim()})`
-      : "";
-    fields.push({
-      name: "👤 Usuário Responsável pelo Cadastro",
-      value: `${cleanRegistrar}${roleLabel}`,
-      inline: true,
-    });
-  }
+  // Usa exclusivamente rótulo institucional por papel (nunca nome civil)
+  fields.push({
+    name: "👤 Usuário Responsável pelo Cadastro",
+    value: resolveInstitutionalRegistrar(item.registeredByRole),
+    inline: true,
+  });
 
-  // Extrai e formata o número do protocolo SOMENTE se estiver presente no registro
-  const rawProtocol = item.qrCodeId || item.protocolNumber || item.protocol || item.id;
-  if (rawProtocol && typeof rawProtocol === "string" && rawProtocol.trim() && rawProtocol.trim().toUpperCase() !== "N/A") {
-    const cleanProtocol = rawProtocol.trim().substring(0, 80);
+  // Extrai e sanitiza o número do protocolo SOMENTE se estiver presente no registro
+  const cleanProtocol = sanitizeProtocolField(
+    item.qrCodeId || item.protocolNumber || item.protocol || item.id
+  );
+  if (cleanProtocol) {
     fields.push({
       name: "📋 Número / Protocolo",
       value: `\`${cleanProtocol}\``,
@@ -415,19 +442,17 @@ export function buildNovasPerdasEmbed(item: FoundItemPayload): DiscordWebhookPay
     fields,
     footer: {
       text: "IFPR Campus Ivaiporã • Central de Achados e Perdidos • Evento Registrado",
-      icon_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/shield-check.png",
     },
     timestamp: databaseIsoTimestamp,
   };
 
-  // Safe HTTP/HTTPS image URL inclusion
-  if (item.imageUrl && (item.imageUrl.startsWith("http://") || item.imageUrl.startsWith("https://"))) {
-    embed.image = { url: item.imageUrl };
+  // Safe HTTP/HTTPS image URL inclusion (excludes external Lucide icon URLs)
+  if (isSafeDiscordMediaUrl(item.imageUrl)) {
+    embed.image = { url: item.imageUrl.trim() };
   }
 
   return {
     username: "IFPR Achados e Perdidos • #novas-perdas",
-    avatar_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/search.png",
     embeds: [embed],
   };
 }

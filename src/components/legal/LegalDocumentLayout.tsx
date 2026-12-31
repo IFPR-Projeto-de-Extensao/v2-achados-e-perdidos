@@ -94,7 +94,7 @@ export const LegalDocumentLayout: React.FC<LegalDocumentLayoutProps> = ({
   };
 
   return (
-    <main className="max-w-7xl mx-auto space-y-8 animate-fadeIn pb-12">
+    <div className="max-w-7xl mx-auto space-y-8 animate-fadeIn pb-12">
       {/* Top Header Card */}
       <header className="bg-white dark:bg-[#1E1E1E] rounded-3xl border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8 shadow-sm transition-colors">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-neutral-100 dark:border-neutral-800">
@@ -131,6 +131,7 @@ export const LegalDocumentLayout: React.FC<LegalDocumentLayoutProps> = ({
             />
 
             <button
+              type="button"
               onClick={handleBackToSystem}
               className="px-4 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/60 hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-bold transition-all flex items-center space-x-1.5 shadow-2xs cursor-pointer min-h-[44px]"
             >
@@ -139,6 +140,7 @@ export const LegalDocumentLayout: React.FC<LegalDocumentLayoutProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={handlePrint}
               title={tr("Imprimir documento", "Print document")}
               className="px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-xs font-bold transition-all flex items-center space-x-1.5 shadow-2xs cursor-pointer min-h-[44px]"
@@ -191,6 +193,7 @@ export const LegalDocumentLayout: React.FC<LegalDocumentLayoutProps> = ({
               <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-neutral-400" />
               <input
                 type="text"
+                aria-label={tr("Filtrar seção por número ou palavra...", "Filter section by number or keyword...")}
                 placeholder={tr("Filtrar seção por número ou palavra...", "Filter section by number or keyword...")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -203,6 +206,8 @@ export const LegalDocumentLayout: React.FC<LegalDocumentLayoutProps> = ({
               {filteredSections.map((sec) => (
                 <button
                   key={sec.id}
+                  type="button"
+                  aria-current={activeSectionId === sec.id ? "true" : undefined}
                   onClick={() => scrollToSection(sec.id)}
                   className={`w-full text-left px-3 py-2 rounded-xl transition-all flex items-center justify-between group cursor-pointer ${
                     activeSectionId === sec.id
@@ -315,6 +320,7 @@ export const LegalDocumentLayout: React.FC<LegalDocumentLayoutProps> = ({
                 {otherDocumentLabel}
               </a>
               <button
+                type="button"
                 onClick={handleBackToSystem}
                 className="px-4 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-800 dark:text-neutral-200 text-xs font-bold transition-all flex items-center space-x-1.5 cursor-pointer shadow-xs"
               >
@@ -331,6 +337,6 @@ export const LegalDocumentLayout: React.FC<LegalDocumentLayoutProps> = ({
           </div>
         </article>
       </div>
-    </main>
+    </div>
   );
 };

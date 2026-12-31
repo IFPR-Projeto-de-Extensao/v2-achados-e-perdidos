@@ -1,4 +1,22 @@
 import * as functions from "firebase-functions";
+import {
+  formatToBrtDate,
+  formatToBrtDateTime,
+  getIsoDatabaseTimestamp,
+  isSafeDiscordMediaUrl,
+  parseDateSafe,
+  resolveInstitutionalRegistrar,
+  sanitizePii,
+  sanitizeProtocolField,
+} from "../discordEmbedHelper";
+
+export {
+  formatToBrtDate as formatBrtDate,
+  formatToBrtDateTime as formatBrtDateTime,
+  getIsoDatabaseTimestamp,
+  parseDateSafe,
+  sanitizePii,
+};
 
 export interface DiscordEmbedField {
   name: string;
@@ -163,126 +181,7 @@ export function getCategoryMeta(category?: string) {
   };
 }
 
-/**
- * Sanitizes and masks personal identifiable information (PII)
- */
-export function sanitizePii(text?: string | null): string {
-  if (!text) return "";
-  let clean = String(text).trim();
-
-  // Mask emails (e.g. p***o@ifpr.edu.br)
-  clean = clean.replace(/([a-zA-Z0-9_\-.+]+)@([a-zA-Z0-9_\-.]+)/g, (_match, user, domain) => {
-    if (user.length <= 2) return `${user[0]}*@${domain}`;
-    const masked = `${user[0]}${"*".repeat(Math.max(1, user.length - 2))}${user[user.length - 1]}`;
-    return `${masked}@${domain}`;
-  });
-
-  // Mask CPF or Brazilian national ID patterns
-  clean = clean.replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, "***.***.***-**");
-
-  return clean;
-}
-
-/**
- * Safely parses any date input (string, ISO, YYYY-MM-DD, timestamp, Firestore Timestamp) to a Date object.
- */
-export function parseDateSafe(dateInput?: any): Date | null {
-  if (!dateInput) return null;
-  if (dateInput instanceof Date) {
-    return isNaN(dateInput.getTime()) ? null : dateInput;
-  }
-  // Handle Firestore Timestamp objects ({ seconds, nanoseconds } or { _seconds, _nanoseconds })
-  if (typeof dateInput === "object") {
-    if (typeof dateInput.toDate === "function") {
-      try {
-        const d = dateInput.toDate();
-        if (d instanceof Date && !isNaN(d.getTime())) return d;
-      } catch {
-        // Fall through
-      }
-    }
-    const secs = typeof dateInput.seconds === "number" ? dateInput.seconds : dateInput._seconds;
-    if (typeof secs === "number") {
-      const d = new Date(secs * 1000);
-      if (!isNaN(d.getTime())) return d;
-    }
-  }
-  // Handle numeric epoch timestamps
-  if (typeof dateInput === "number") {
-    const d = new Date(dateInput > 1e11 ? dateInput : dateInput * 1000);
-    return isNaN(d.getTime()) ? null : d;
-  }
-  // Handle strings
-  if (typeof dateInput === "string") {
-    const trimmed = dateInput.trim();
-    if (!trimmed) return null;
-    // YYYY-MM-DD format: treat as noon UTC to avoid local timezone off-by-one shifts
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-      const parts = trimmed.split("-");
-      const year = parseInt(parts[0], 10);
-      const month = parseInt(parts[1], 10) - 1;
-      const day = parseInt(parts[2], 10);
-      const d = new Date(Date.UTC(year, month, day, 12, 0, 0));
-      return isNaN(d.getTime()) ? null : d;
-    }
-    const d = new Date(trimmed);
-    return isNaN(d.getTime()) ? null : d;
-  }
-  return null;
-}
-
-/**
- * Formats date into Brazilian Standard Time (BRT) - e.g. "16/08/2026"
- */
-export function formatBrtDate(dateInput?: any): string {
-  const parsed = parseDateSafe(dateInput);
-  if (!parsed) return typeof dateInput === "string" && dateInput ? dateInput : "Data não informada";
-  try {
-    return parsed.toLocaleDateString("pt-BR", {
-      timeZone: "America/Sao_Paulo",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  } catch {
-    return String(dateInput);
-  }
-}
-
-/**
- * Formats full timestamp into Brazilian Standard Time with hour and minute - e.g. "16/08/2026 às 14:30"
- */
-export function formatBrtDateTime(dateInput?: any): string {
-  const parsed = parseDateSafe(dateInput);
-  if (!parsed) return typeof dateInput === "string" && dateInput ? dateInput : "Momento do registro";
-  try {
-    const datePart = parsed.toLocaleDateString("pt-BR", {
-      timeZone: "America/Sao_Paulo",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-    const timePart = parsed.toLocaleTimeString("pt-BR", {
-      timeZone: "America/Sao_Paulo",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    return `${datePart} às ${timePart} (BRT)`;
-  } catch {
-    return String(dateInput);
-  }
-}
-
-/**
- * Returns a valid ISO 8601 string for the Discord embed timestamp from database event time
- */
-export function getIsoDatabaseTimestamp(createdAt?: any, updatedAt?: any): string {
-  const parsed = parseDateSafe(createdAt) || parseDateSafe(updatedAt);
-  if (parsed) {
-    return parsed.toISOString();
-  }
-  return new Date().toISOString();
-}
+// Shared privacy, protocol, and date helpers are imported and re-exported from ../discordEmbedHelper.
 
 /**
  * Formats item data into a professional, color-coded, sanitized Discord Embed.
@@ -299,8 +198,8 @@ export function formatItemToDiscordEmbed(item: ItemData): DiscordWebhookPayload 
     const sanitizedLocation = sanitizePii(item.location || (isLost ? "Local não especificado (Campus Ivaiporã)" : "Campus Ivaiporã")).substring(0, 100);
     
     const categoryInfo = getCategoryMeta(item.category);
-    const eventDateFormatted = formatBrtDate(item.date);
-    const createdAtFormatted = formatBrtDateTime(item.createdAt || item.updatedAt || new Date().toISOString());
+    const eventDateFormatted = formatToBrtDate(item.date);
+    const createdAtFormatted = formatToBrtDateTime(item.createdAt || item.updatedAt || new Date().toISOString());
     const embedColor = getStatusColor(item.status, item.type);
     const statusDisplay = getStatusLabel(item.status, item.type);
     const databaseIsoTimestamp = getIsoDatabaseTimestamp(item.createdAt, item.updatedAt);
@@ -329,24 +228,18 @@ export function formatItemToDiscordEmbed(item: ItemData): DiscordWebhookPayload 
       },
     ];
 
-    // Safely extract and format User / Registrar name ONLY if present
-    const rawRegistrar = item.registeredByName || item.userName || item.authorName || item.createdByName;
-    if (rawRegistrar && typeof rawRegistrar === "string" && rawRegistrar.trim()) {
-      const cleanRegistrar = sanitizePii(rawRegistrar.trim()).substring(0, 100);
-      const roleLabel = item.registeredByRole && typeof item.registeredByRole === "string" && item.registeredByRole.trim()
-        ? ` (${item.registeredByRole.trim()})`
-        : "";
-      fields.push({
-        name: isLost ? "👤 Usuário Responsável pelo Cadastro" : "👤 Registrado Por",
-        value: `${cleanRegistrar}${roleLabel}`,
-        inline: true,
-      });
-    }
+    // Usa exclusivamente rótulo institucional por papel (nunca nome civil)
+    fields.push({
+      name: isLost ? "👤 Usuário Responsável pelo Cadastro" : "👤 Registrado Por",
+      value: resolveInstitutionalRegistrar(item.registeredByRole),
+      inline: true,
+    });
 
-    // Safely extract and format Protocol number ONLY if present in the document
-    const rawProtocol = item.qrCodeId || item.protocolNumber || item.protocol || item.id;
-    if (rawProtocol && typeof rawProtocol === "string" && rawProtocol.trim() && rawProtocol.trim().toUpperCase() !== "N/A") {
-      const cleanProtocol = rawProtocol.trim().substring(0, 80);
+    // Safely extract and sanitize Protocol number ONLY if present in the document
+    const cleanProtocol = sanitizeProtocolField(
+      item.qrCodeId || item.protocolNumber || item.protocol || item.id
+    );
+    if (cleanProtocol) {
       fields.push({
         name: "📋 Número / Protocolo",
         value: `\`${cleanProtocol}\``,
@@ -383,56 +276,51 @@ export function formatItemToDiscordEmbed(item: ItemData): DiscordWebhookPayload 
       fields,
       footer: {
         text: "IFPR Campus Ivaiporã • Central de Achados e Perdidos • Evento Registrado",
-        icon_url: "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/shield-check.png",
       },
       timestamp: databaseIsoTimestamp,
     };
 
-    // Include image URL only if valid HTTP/HTTPS URL
-    if (item.imageUrl && (item.imageUrl.startsWith("http://") || item.imageUrl.startsWith("https://"))) {
-      embed.image = { url: item.imageUrl };
+    // Include image URL only if valid HTTP/HTTPS URL (excluding external Lucide icons)
+    if (isSafeDiscordMediaUrl(item.imageUrl)) {
+      embed.image = { url: item.imageUrl.trim() };
     }
 
     return {
       username: isLost
         ? "IFPR Achados e Perdidos • #novas-perdas"
         : "IFPR Achados e Perdidos • #novos-achados",
-      avatar_url: isLost
-        ? "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/search.png"
-        : "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/package-search.png",
       embeds: [embed],
     };
   } catch (error: any) {
     functions.logger.error("[discordHelper Error] Falha ao formatar Discord Embed para o item:", {
       itemId: item?.id,
-      itemTitle: item?.title,
       errorMessage: error?.message,
-      stack: error?.stack,
     });
 
-    // Fallback safe embed so notification payload is never totally broken
+    // Fallback safe embed with PII redaction so notification payload is never broken or leaking PII
     const fallbackIso = getIsoDatabaseTimestamp(item?.createdAt, item?.updatedAt);
+    const fallbackProtocol = sanitizeProtocolField(item?.qrCodeId || item?.id) || "N/A";
     return {
       username: item?.type === "PERDIDO" ? "IFPR Achados e Perdidos • #novas-perdas" : "IFPR Achados e Perdidos",
       embeds: [
         {
-          title: `📦 Objeto Registrado: ${String(item?.title || "Item").substring(0, 200)}`,
-          description: String(item?.description || "Registro no sistema IFPR.").substring(0, 1000),
+          title: `📦 Objeto Registrado: ${sanitizePii(String(item?.title || "Item")).substring(0, 200)}`,
+          description: sanitizePii(String(item?.description || "Registro no sistema IFPR.")).substring(0, 1000),
           color: item?.type === "PERDIDO" ? STATUS_COLORS.PERDIDO : STATUS_COLORS.DEFAULT_FOUND,
           fields: [
             {
               name: "🏷️ Categoria",
-              value: String(item?.category || "Outros"),
+              value: sanitizePii(String(item?.category || "Outros")),
               inline: true,
             },
             {
               name: "📍 Local",
-              value: String(item?.location || "Campus Ivaiporã"),
+              value: sanitizePii(String(item?.location || "Campus Ivaiporã")),
               inline: true,
             },
             {
               name: "📅 Data",
-              value: formatBrtDate(item?.date),
+              value: formatToBrtDate(item?.date),
               inline: true,
             },
             {
@@ -442,7 +330,7 @@ export function formatItemToDiscordEmbed(item: ItemData): DiscordWebhookPayload 
             },
             {
               name: "📋 Protocolo",
-              value: `\`${item?.qrCodeId || item?.id || "N/A"}\``,
+              value: `\`${fallbackProtocol}\``,
               inline: true,
             },
           ],

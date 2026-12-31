@@ -200,13 +200,20 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     setVoiceVolume(0);
   };
 
-  // Auto-start listening when modal opens
+  // Auto-start listening when modal opens & allow Escape dismissal
   useEffect(() => {
     if (isOpen) {
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          onClose();
+        }
+      };
+      window.addEventListener("keydown", handleKeyDown);
       const timer = setTimeout(() => {
         startListening();
       }, 300);
       return () => {
+        window.removeEventListener("keydown", handleKeyDown);
         clearTimeout(timer);
         if (recognitionRef.current) {
           try {
@@ -217,7 +224,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         setIsListening(false);
       };
     }
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   const handleApplyDetected = (query: string) => {
     vibrateSuccess();
@@ -237,6 +244,9 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         >
           <motion.div
             id="voice-search-modal-content"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="voice-search-modal-title"
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.9, y: 20 }}
@@ -249,6 +259,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
             {/* Close Button */}
             <button
               id="voice-search-close-btn"
+              type="button"
               onClick={onClose}
               className="absolute top-4 right-4 p-2 rounded-full text-neutral-400 hover:text-neutral-600 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
               aria-label={t("close")}
@@ -262,7 +273,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{t("voiceModalBadge")}</span>
               </div>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 dark:text-white">
+              <h2 id="voice-search-modal-title" className="text-xl sm:text-2xl font-extrabold text-neutral-900 dark:text-white">
                 {t("voiceModalTitle")}
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-xs">
@@ -299,6 +310,12 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
               {/* Main Button */}
               <button
                 id="voice-search-mic-trigger"
+                type="button"
+                aria-label={
+                  isListening
+                    ? language === "en" ? "Stop listening" : "Parar escuta"
+                    : language === "en" ? "Start voice search" : "Iniciar escuta por voz"
+                }
                 onClick={isListening ? stopListening : startListening}
                 className={`relative z-10 w-24 h-24 rounded-full flex items-center justify-center transition-all duration-300 shadow-xl cursor-pointer ${
                   isListening
@@ -369,6 +386,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
             {detectedObject && !isListening && (
               <motion.button
                 id="voice-search-confirm-btn"
+                type="button"
                 initial={{ opacity: 0, y: 5 }}
                 animate={{ opacity: 1, y: 0 }}
                 onClick={() => handleApplyDetected(detectedObject)}

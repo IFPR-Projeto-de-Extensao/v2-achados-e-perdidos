@@ -22,9 +22,15 @@ import {
 import fs from "fs";
 import path from "path";
 import { buildItemRegistrationWritePlan } from "./itemRegistrationPipeline";
-import { buildUserStatusTransitionData } from "../context/AppContext";
+import { buildUserStatusTransitionData } from "./accountStatusUtils";
+import {
+  assertIsolatedTestProjectId,
+  parseAndValidateEmulatorHost,
+  verifyCloudFirestoreEmulatorHandshake,
+} from "./firestoreEmulatorTestHelper";
 
 const isEmulatorAvailable = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+const ETAPA33_EMULATOR_PROJECT_ID = "localiza-etapa33-homolog";
 const ETAPA33_RULES_PATH =
   process.env.ETAPA33_RULES_PATH ||
   "scripts/audit/candidates/etapa33-reconstrucao/firestore.rules";
@@ -62,16 +68,26 @@ describe.skipIf(!isEmulatorAvailable)(
     beforeAll(async () => {
       const rulesPath = path.resolve(process.cwd(), ETAPA33_RULES_PATH);
       const rules = fs.readFileSync(rulesPath, "utf-8");
-      const [host = "127.0.0.1", rawPort = "8080"] = (
-        process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080"
-      ).split(":");
+
+      assertIsolatedTestProjectId(ETAPA33_EMULATOR_PROJECT_ID);
+      const { host, port } = parseAndValidateEmulatorHost(process.env.FIRESTORE_EMULATOR_HOST);
+      const handshake = await verifyCloudFirestoreEmulatorHandshake({
+        host,
+        port,
+        projectId: ETAPA33_EMULATOR_PROJECT_ID,
+        hubHost: process.env.FIREBASE_EMULATOR_HUB,
+        timeoutMs: 3000,
+      });
+      if (!handshake.isReady) {
+        throw new Error(`[Etapa33Emulator] ${handshake.reason}`);
+      }
 
       testEnv = await initializeTestEnvironment({
-        projectId: "localiza-etapa33-homolog",
+        projectId: ETAPA33_EMULATOR_PROJECT_ID,
         firestore: {
           rules,
           host,
-          port: Number(rawPort) || 8080,
+          port,
         },
       });
     });

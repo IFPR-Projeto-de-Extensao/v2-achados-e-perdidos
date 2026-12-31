@@ -105,8 +105,11 @@ export interface LostFoundItem {
   imageUrl: string;
   additionalImages?: string[];
   contactInfo: string;
+  privateContactInfo?: string;
+  privateContactPhone?: string;
   registeredByUserId: string;
   registeredByName: string;
+  registeredByFullName?: string;
   registeredByRole: UserRole;
   qrCodeId: string;
   createdAt: string;

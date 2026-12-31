@@ -66,7 +66,7 @@ export async function runFirestoreAddItemDiagnostic(
     status: "ENCONTRADO",
     color: "Azul",
     brand: "IFPR Test",
-    imageUrl: "https://images.unsplash.com/photo-1546868871-7041f2a55e12?w=500&auto=format&fit=crop&q=60",
+    imageUrl: "/icon-192.png",
     contactInfo: "Guarita Principal - Campus Ivaiporã",
     location: "Laboratório de Informática - Bloco A",
     date: formatSafeDate(new Date()),
