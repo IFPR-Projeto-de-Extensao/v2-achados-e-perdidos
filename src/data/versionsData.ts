@@ -440,10 +440,24 @@ export const APP_VERSIONS_DATA: AppVersion[] = [
         module: "FIRESTORE",
         tag: "Etapa 2.7 • Segurança Cloud Functions",
       },
+      {
+        id: "v11013-fix-etapa28-functions-log-hygiene-and-no-default-db-fallback",
+        title: "Etapa 2.8: Higienização Residual de Logs e Remoção do Fallback Silencioso para (default) nas Cloud Functions",
+        description: "Correção local nas Cloud Functions (sem deploy, sem operações em produção, sem disparos reais e sem alterar firestore.rules, triggers ou versões de dependências; 156 testes do Firestore Emulator seguem pendentes por ausência de JDK/binário): (1) functions/src/index.ts — redactErrorForLog() ampliado para mascarar tokens Bearer, JWTs, parâmetros secretos em query string, URLs de webhook Discord e PII sem incluir stack traces; adicionado formatSafeErrorForLog() preservando errorName/errorCode/errorMessage para diagnóstico e aplicado também nos catch de initializeApp, dbErr (triggerEmailService), discordError (notifyFeedback), checkErr (handleLegacyItemReturnedRecord) e handlers HTTPS; (2) functions/src/utils/discord.ts e functions/src/utils/discordHelper.ts — sanitização equivalente de mensagens de erro em logs (tokens, segredos, URLs de webhook e PII); (3) getTargetFirestore() — removido o fallback silencioso para getFirestore() quando getFirestore(targetDbId) lança exceção, passando a registrar erro estruturado sanitizado e lançar exceção explícita (FIRESTORE_NAMED_DB_INIT_FAILED), mantendo suporte apenas ao sentinela explícito FIRESTORE_DATABASE_ID='(default)'; (4) auditoria somente leitura de compatibilidade em functions/package.json (engines.node '18', ausência de functions/package-lock.json, tslint legado e divergência frente à raiz 14.2.0/7.3.2); (5) nova suíte comportamental src/lib/etapa28CloudFunctionsHardening.test.ts.",
+        module: "FIRESTORE",
+        tag: "Etapa 2.8 • Logs & Integridade Firestore",
+      },
+      {
+        id: "v11013-fix-firestore-emulator-handshake",
+        title: "Correção Cirúrgica do Handshake do Cloud Firestore Emulator (Compatibilidade com 'Ok' e Diagnóstico de Probes)",
+        description: "Correção local no helper centralizado de handshake usado pelas 5 suítes do Emulator (sem alterar firestore.rules, baseline da Etapa 33 ou produção): (1) src/lib/firestoreEmulatorTestHelper.ts — quando GET / retorna HTTP 200 'Ok' (texto puro), o helper anteriormente sondava apenas /v1/projects/{id}/databases/(default)/documents (sem collectionId e com checagem case-sensitive de content-type), descartando o erro real do probe e gerando falha genérica em GitHub Actions; agora executa cadeia somente-leitura com validação estrutural JSON (sem aceitar JSON arbitrário nem HTML), case-insensitive content-type e timeout isolado por requisição (5000ms padrão, Hub limitado a 1500ms): /emulator/v1/projects/{id}:ruleCoverage (objeto rules/report ou proto de erro Firestore), /v1/projects/{id}/databases/(default)/documents/__emulator_handshake__ (Bearer owner em loopback; vazio, documents ou proto de erro Firestore) e compatibilidade com /databases/(default)/documents (array documents ou proto de erro Firestore), emitindo diagnóstico detalhado de todos os probes em caso de falha; (2) src/lib/firestoreRules.emulator.test.ts e src/__tests__/claimsRulesHomologation.test.ts — timeout elevado para 5000ms e falha explícita (fail-closed) em claimsRulesHomologation quando FIRESTORE_EMULATOR_HOST está definido e o handshake falha (evitando skip silencioso de 60 testes em CI); (3) testes 10–13 adicionados em src/lib/etapa215EmulatorIsolation.test.ts. Limitação de ambiente: JDK 17/21 e o binário cloud-firestore-emulator-v1.22.0.jar estão ausentes neste contêiner; a validação real via 'npx firebase emulators:exec' permanece pendente de reexecução no GitHub Actions.",
+        module: "FIRESTORE",
+        tag: "CI • Handshake Firestore Emulator",
+      },
     ],
     stats: {
       additionsCount: 9,
-      fixesCount: 49,
+      fixesCount: 51,
     },
   },
   {

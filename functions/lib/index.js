@@ -15,6 +15,8 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.sendItemReturnedEmail = exports.onItemReturned = exports.notifyNewLoss = exports.onNewLostItemCreated = exports.onNewFoundItemCreated = exports.onNovaPerdaCreated = exports.onNovoAchadoCreated = exports.onItemCreated = exports.notifyNovaPerda = exports.notifyNovoAchado = exports.notifyNewFound = exports.sendFeedback = exports.CATEGORY_MAP = exports.STATUS_LABELS = exports.STATUS_COLORS = exports.getCategoryMeta = exports.getStatusLabel = exports.getStatusColor = exports.formatItemToDiscordEmbed = exports.TRUSTED_FUNCTION_CORS_ORIGINS = exports.NAMED_FIRESTORE_DATABASE_ID = void 0;
+exports.redactErrorForLog = redactErrorForLog;
+exports.formatSafeErrorForLog = formatSafeErrorForLog;
 exports.getTargetFirestore = getTargetFirestore;
 exports.verifyCloudFunctionCaller = verifyCloudFunctionCaller;
 exports.sanitizeEmailForPrivacy = sanitizeEmailForPrivacy;
@@ -42,32 +44,79 @@ const auth_1 = require("firebase-admin/auth");
 const firestore_2 = require("firebase-admin/firestore");
 const discordEmbedHelper_1 = require("./discordEmbedHelper");
 const discord_1 = require("./utils/discord");
+const DISCORD_WEBHOOK_LOG_PATTERN = /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi;
+const BEARER_TOKEN_LOG_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const JWT_TOKEN_LOG_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const QUERY_SECRET_LOG_PATTERN = /([?&](?:token|key|api[_-]?key|secret|password|sig|signature|access_token|id_token)=)[^&\s]+/gi;
+/**
+ * Sanitizes error messages for Cloud Functions logs: redacts Discord webhook URLs,
+ * Bearer/JWT tokens, query-string secrets, and PII (email, phone, CPF, RG),
+ * strips line breaks, and limits length without exposing stack traces.
+ */
+function redactErrorForLog(err) {
+    const raw = err instanceof Error ? err.message : String(err || "Erro desconhecido");
+    const redactedSecrets = raw
+        .replace(DISCORD_WEBHOOK_LOG_PATTERN, "https://discord.com/api/webhooks/[REDACTED]")
+        .replace(BEARER_TOKEN_LOG_PATTERN, "Bearer [REDACTED]")
+        .replace(JWT_TOKEN_LOG_PATTERN, "[JWT_REDACTED]")
+        .replace(QUERY_SECRET_LOG_PATTERN, "$1[REDACTED]");
+    return (0, discordEmbedHelper_1.sanitizePii)(redactedSecrets)
+        .replace(/[\r\n]+/g, " ")
+        .trim()
+        .slice(0, 200);
+}
+/**
+ * Produces a structured, safe error payload preserving diagnostic metadata
+ * (name, code, sanitized message) while omitting raw error objects and stack traces.
+ */
+function formatSafeErrorForLog(err) {
+    const errorName = err instanceof Error && err.name
+        ? String(err.name).replace(/[\r\n]+/g, " ").trim().slice(0, 60)
+        : "UnknownError";
+    const rawCode = err && typeof err === "object" && "code" in err ? err.code : undefined;
+    const errorCode = typeof rawCode === "string" || typeof rawCode === "number"
+        ? String(rawCode).replace(/[\r\n]+/g, " ").trim().slice(0, 60)
+        : undefined;
+    return {
+        errorName,
+        ...(errorCode ? { errorCode } : {}),
+        errorMessage: redactErrorForLog(err),
+    };
+}
 // Lazy initialize Firebase Admin if not already initialized
 if ((0, app_1.getApps)().length === 0) {
     try {
         (0, app_1.initializeApp)();
     }
     catch (e) {
-        logger.warn("[Firebase Cloud Functions] Admin already initialized or init warning:", e);
+        logger.warn("[Firebase Cloud Functions] Admin already initialized or init warning:", formatSafeErrorForLog(e));
     }
 }
 exports.NAMED_FIRESTORE_DATABASE_ID = (process.env.FIRESTORE_DATABASE_ID && process.env.FIRESTORE_DATABASE_ID.trim()) ||
     "ai-studio-ifprachadosperdi-d3034e26-954c-413d-8c6d-f7e508afe8b1";
 /**
  * Resolves the named Firestore database used by Localiza+ instead of silently defaulting to (default).
- * If FIRESTORE_DATABASE_ID is explicitly set to "(default)", uses the default database.
+ * If FIRESTORE_DATABASE_ID is explicitly set to "(default)", honors that explicit configuration.
+ * On failure to obtain the named database, fails explicitly instead of silently falling back to (default).
  */
-function getTargetFirestore() {
-    const configuredDbId = (process.env.FIRESTORE_DATABASE_ID || "").trim();
+function getTargetFirestore(deps = {}) {
+    const configuredDbId = deps.databaseIdOverride !== undefined
+        ? deps.databaseIdOverride.trim()
+        : (process.env.FIRESTORE_DATABASE_ID || "").trim();
+    const resolveDb = deps.getFirestoreFn ?? ((id) => (id ? (0, firestore_2.getFirestore)(id) : (0, firestore_2.getFirestore)()));
     if (configuredDbId === "(default)") {
-        return (0, firestore_2.getFirestore)();
+        return resolveDb();
     }
     const targetDbId = configuredDbId || exports.NAMED_FIRESTORE_DATABASE_ID;
     try {
-        return (0, firestore_2.getFirestore)(targetDbId);
+        return resolveDb(targetDbId);
     }
-    catch {
-        return (0, firestore_2.getFirestore)();
+    catch (err) {
+        logger.error(`[Firebase Cloud Functions] Falha explícita ao inicializar o banco Firestore nomeado "${targetDbId}". Fallback silencioso para "(default)" desabilitado.`, {
+            targetDatabaseId: targetDbId,
+            ...formatSafeErrorForLog(err),
+        });
+        throw new Error(`FIRESTORE_NAMED_DB_INIT_FAILED: não foi possível inicializar o banco Firestore nomeado "${targetDbId}".`);
     }
 }
 /**
@@ -87,13 +136,6 @@ exports.TRUSTED_FUNCTION_CORS_ORIGINS = [
 ];
 const SIMPLE_EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const DEFAULT_ROOT_ADMIN_EMAIL = "paulocauan39@gmail.com";
-function redactErrorForLog(err) {
-    const raw = err instanceof Error ? err.message : String(err || "Erro desconhecido");
-    return (0, discordEmbedHelper_1.sanitizePii)(raw.replace(/https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi, "https://discord.com/api/webhooks/[REDACTED]"))
-        .replace(/[\r\n]+/g, " ")
-        .trim()
-        .slice(0, 200);
-}
 function stripHeaderControls(value, maxLen) {
     if (value === null || value === undefined)
         return "";
@@ -198,9 +240,7 @@ async function verifyCloudFunctionCaller(req, deps = {}) {
         decoded = await verifyFn(token);
     }
     catch (err) {
-        logger.warn("[CloudFunction Auth] Falha na validação de token Bearer:", {
-            errorMessage: redactErrorForLog(err),
-        });
+        logger.warn("[CloudFunction Auth] Falha na validação de token Bearer:", formatSafeErrorForLog(err));
         return {
             ok: false,
             statusCode: 401,
@@ -266,9 +306,7 @@ async function verifyCloudFunctionCaller(req, deps = {}) {
         }
     }
     catch (err) {
-        logger.warn("[CloudFunction Auth] Falha ao consultar standing no Firestore:", {
-            errorMessage: redactErrorForLog(err),
-        });
+        logger.warn("[CloudFunction Auth] Falha ao consultar standing no Firestore:", formatSafeErrorForLog(err));
         if (isRoot) {
             isAdmin = true;
             dbRole = "ADMIN";
@@ -549,7 +587,10 @@ async function triggerEmailService(feedback, protocol, timestamp, dbOverride) {
         ticketPersisted = true;
     }
     catch (dbErr) {
-        logger.warn("[Legacy Email Service Warning] Failed to log ticket to Firestore:", dbErr);
+        logger.warn("[Legacy Email Service Warning] Failed to log ticket to Firestore:", {
+            protocol,
+            ...formatSafeErrorForLog(dbErr),
+        });
     }
     return {
         success: false,
@@ -586,7 +627,10 @@ async function notifyFeedback(feedback, deps) {
         });
     }
     catch (discordError) {
-        logger.error("[notifyFeedback] Discord dispatch error:", discordError);
+        logger.error("[notifyFeedback] Discord dispatch error:", {
+            protocol,
+            ...formatSafeErrorForLog(discordError),
+        });
         discordDispatched = false;
     }
     const deliveryOutcome = discordDispatched ? "PARTIAL" : "FAILED";
@@ -675,9 +719,7 @@ async function handleSendFeedbackRequest(req, deps = {}) {
         };
     }
     catch (error) {
-        logger.error("[sendFeedback Cloud Function Error]", {
-            errorMessage: redactErrorForLog(error),
-        });
+        logger.error("[sendFeedback Cloud Function Error]", formatSafeErrorForLog(error));
         return {
             statusCode: 500,
             payload: {
@@ -828,9 +870,7 @@ async function handleNotifyItemWebhookRequest(req, kind, deps = {}) {
         };
     }
     catch (error) {
-        logger.error(`[${logName} Cloud Function Error]`, {
-            errorMessage: redactErrorForLog(error),
-        });
+        logger.error(`[${logName} Cloud Function Error]`, formatSafeErrorForLog(error));
         return {
             statusCode: 500,
             payload: {
@@ -994,7 +1034,10 @@ async function handleLegacyItemReturnedRecord(params) {
         }
     }
     catch (checkErr) {
-        logger.warn("[onItemReturned] Aviso ao verificar registro autoritativo existente:", checkErr);
+        logger.warn("[onItemReturned] Aviso ao verificar registro autoritativo existente:", {
+            itemId,
+            ...formatSafeErrorForLog(checkErr),
+        });
     }
     const recipientEmail = afterData.registeredByUserEmail || afterData.contactInfo || "localizamais0@gmail.com";
     const recipientName = afterData.registeredByName || "Estudante / Servidor IFPR";
@@ -1059,7 +1102,7 @@ exports.onItemReturned = (0, firestore_1.onDocumentUpdated)({ document: "items/{
     catch (err) {
         logger.error("[onItemReturned] Erro ao gravar registro no Firestore.", {
             itemId,
-            errorMessage: redactErrorForLog(err),
+            ...formatSafeErrorForLog(err),
         });
     }
 });
@@ -1179,9 +1222,7 @@ async function handleSendItemReturnedEmailRequest(req, deps = {}) {
         };
     }
     catch (error) {
-        logger.error("[sendItemReturnedEmail Error]", {
-            errorMessage: redactErrorForLog(error),
-        });
+        logger.error("[sendItemReturnedEmail Error]", formatSafeErrorForLog(error));
         return {
             statusCode: 500,
             payload: {

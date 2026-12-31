@@ -5,6 +5,7 @@ import {
   FoundItemPayload,
   buildNovosAchadosEmbed,
   buildNovasPerdasEmbed,
+  sanitizePii,
 } from "../discordEmbedHelper";
 
 export interface DiscordDispatchResult {
@@ -23,11 +24,23 @@ export interface WebhookContextInfo {
   entityTitle?: string;
 }
 
-function redactWebhookUrl(message: unknown): string {
-  return String(message || "").replace(
-    /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi,
-    "https://discord.com/api/webhooks/[REDACTED]"
-  );
+export function sanitizeDiscordErrorMessage(message: unknown): string {
+  const cleaned = String(message || "")
+    .replace(
+      /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi,
+      "https://discord.com/api/webhooks/[REDACTED]"
+    )
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[JWT_REDACTED]")
+    .replace(
+      /([?&](?:token|key|api[_-]?key|secret|password|sig|signature|access_token|id_token)=)[^&\s]+/gi,
+      "$1[REDACTED]"
+    );
+
+  return sanitizePii(cleaned)
+    .replace(/[\r\n]+/g, " ")
+    .trim()
+    .slice(0, 200);
 }
 
 /**
@@ -205,7 +218,11 @@ export async function sendDiscordWebhook(
     const isAbort = error?.name === "AbortError";
     const errorMessage = isAbort
       ? "Timeout de 10s excedido ao conectar com o Discord"
-      : redactWebhookUrl(error?.message || String(error));
+      : sanitizeDiscordErrorMessage(error?.message || String(error));
+    const errorCode =
+      typeof error?.code === "string" || typeof error?.code === "number"
+        ? String(error.code).replace(/[\r\n]+/g, " ").trim().slice(0, 60)
+        : undefined;
 
     logger.error(
       `[DiscordWebhook Error] [${source}] Falha de rede/execução ao despachar Webhook para o Discord:`,
@@ -213,6 +230,7 @@ export async function sendDiscordWebhook(
         source,
         errorMessage,
         errorName: error?.name,
+        ...(errorCode ? { errorCode } : {}),
         entityId,
         timestamp: new Date().toISOString(),
       }
@@ -275,10 +293,16 @@ export async function executeFirestoreTriggerSafely(
   try {
     await handler();
   } catch (error: any) {
+    const errorCode =
+      typeof error?.code === "string" || typeof error?.code === "number"
+        ? String(error.code).replace(/[\r\n]+/g, " ").trim().slice(0, 60)
+        : undefined;
     logger.error(`[${triggerName}] Exceção não tratada capturada durante o processamento do gatilho para '${docPath}':`, {
       triggerName,
       docPath,
-      errorMessage: redactWebhookUrl(error?.message),
+      errorName: error?.name,
+      ...(errorCode ? { errorCode } : {}),
+      errorMessage: sanitizeDiscordErrorMessage(error?.message || String(error)),
       timestamp: new Date().toISOString(),
     });
   }

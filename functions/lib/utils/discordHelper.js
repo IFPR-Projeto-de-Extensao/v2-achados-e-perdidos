@@ -213,9 +213,18 @@ function formatItemToDiscordEmbed(item) {
         };
     }
     catch (error) {
+        const sanitizedError = (0, discordEmbedHelper_1.sanitizePii)(String(error?.message || error || "Erro desconhecido")
+            .replace(/https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi, "https://discord.com/api/webhooks/[REDACTED]")
+            .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+            .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[JWT_REDACTED]")
+            .replace(/([?&](?:token|key|api[_-]?key|secret|password|sig|signature|access_token|id_token)=)[^&\s]+/gi, "$1[REDACTED]"))
+            .replace(/[\r\n]+/g, " ")
+            .trim()
+            .slice(0, 200);
         functions.logger.error("[discordHelper Error] Falha ao formatar Discord Embed para o item:", {
             itemId: item?.id,
-            errorMessage: error?.message,
+            errorName: error?.name || "UnknownError",
+            errorMessage: sanitizedError,
         });
         // Fallback safe embed with PII redaction so notification payload is never broken or leaking PII
         const fallbackIso = (0, discordEmbedHelper_1.getIsoDatabaseTimestamp)(item?.createdAt, item?.updatedAt);

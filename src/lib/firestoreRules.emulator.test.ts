@@ -27,7 +27,7 @@ async function verifyFirestoreEmulatorSignature(host: string, port: number): Pro
     port,
     projectId: EMULATOR_PROJECT_ID,
     hubHost: process.env.FIREBASE_EMULATOR_HUB,
-    timeoutMs: 3000,
+    timeoutMs: 5000,
   });
   if (!handshake.isReady) {
     throw new Error(`[FirestoreRules] ${handshake.reason}`);

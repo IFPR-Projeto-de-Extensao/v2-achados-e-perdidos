@@ -121,7 +121,7 @@ async function verifyEmulatorAvailability(host: string, port: number): Promise<{
     port,
     projectId: PROJECT_ID,
     hubHost: process.env.FIREBASE_EMULATOR_HUB,
-    timeoutMs: 2000,
+    timeoutMs: 5000,
   });
 }
 
@@ -156,6 +156,11 @@ describe("LOCALIZA+ v1.10.9 — Bateria SEC-07: Homologação de Regras de Segur
     // 1. Verificação ativa e handshake do emulador local (sem dependência rígida da porta 8080)
     const emulatorCheck = await verifyEmulatorAvailability(EMULATOR_TARGET.host, EMULATOR_TARGET.port);
     if (!emulatorCheck.isReady) {
+      if (process.env.FIRESTORE_EMULATOR_HOST) {
+        throw new Error(
+          `[SEC-07] FIRESTORE_EMULATOR_HOST está definido (${EMULATOR_TARGET.hostAndPort}), mas o handshake com o Cloud Firestore Emulator falhou: ${emulatorCheck.reason}`
+        );
+      }
       console.warn(
         `[SEC-07] Firestore Emulator não detectado em http://${EMULATOR_TARGET.host}:${EMULATOR_TARGET.port} (${emulatorCheck.reason}). ` +
         `Cenários de emulador isolado serão ignorados nesta execução para evitar chamadas de rede ao Firebase remoto.`

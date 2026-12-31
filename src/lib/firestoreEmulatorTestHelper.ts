@@ -134,6 +134,91 @@ export function assertIsolatedTestProjectId(
   }
 }
 
+export interface HandshakeProbeDiagnostic {
+  path: string;
+  ok: boolean;
+  status?: number;
+  contentType?: string;
+  snippet?: string;
+  error?: string;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFirestoreErrorProto(payload: unknown): boolean {
+  if (!isPlainObject(payload)) return false;
+  const err = payload.error;
+  if (!isPlainObject(err)) return false;
+  return (
+    typeof err.code === "number" &&
+    (typeof err.status === "string" || typeof err.message === "string")
+  );
+}
+
+function isValidRuleCoveragePayload(status: number, payload: unknown): boolean {
+  if (status >= 200 && status < 300 && isPlainObject(payload)) {
+    return isPlainObject(payload.rules) || isPlainObject(payload.report);
+  }
+  return [400, 404, 412, 500].includes(status) && isFirestoreErrorProto(payload);
+}
+
+function isValidCollectionProbePayload(status: number, payload: unknown): boolean {
+  if (status >= 200 && status < 300 && isPlainObject(payload)) {
+    return (
+      Object.keys(payload).length === 0 ||
+      Array.isArray(payload.documents) ||
+      typeof payload.nextPageToken === "string"
+    );
+  }
+  return [400, 403, 404].includes(status) && isFirestoreErrorProto(payload);
+}
+
+function isValidDocumentsRootPayload(status: number, payload: unknown): boolean {
+  if (status >= 200 && status < 300 && isPlainObject(payload)) {
+    return Array.isArray(payload.documents);
+  }
+  return [400, 403, 404].includes(status) && isFirestoreErrorProto(payload);
+}
+
+function parseJsonSafe(rawText: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(rawText) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function sanitizeSnippet(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function formatProbeDiagnostics(probes: HandshakeProbeDiagnostic[]): string {
+  return probes
+    .map((p) => {
+      if (p.error) return `${p.path} -> erro: ${p.error}`;
+      const ct = p.contentType || "sem content-type";
+      const snippet = p.snippet ? `: "${p.snippet}"` : "";
+      return `${p.path} -> HTTP ${p.status} (${ct})${snippet}`;
+    })
+    .join(" | ");
+}
+
 export async function verifyCloudFirestoreEmulatorHandshake(options: {
   host: string;
   port: number;
@@ -145,16 +230,22 @@ export async function verifyCloudFirestoreEmulatorHandshake(options: {
   assertIsolatedTestProjectId(options.projectId);
   const safeHub = validateLoopbackHubHost(options.hubHost ?? process.env.FIREBASE_EMULATOR_HUB);
 
-  const timeoutMs = options.timeoutMs ?? 2500;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const hubTimeoutMs = Math.min(1500, timeoutMs);
   const rootUrl = `http://${validated.host}:${validated.port}/`;
+  const encodedProjectId = encodeURIComponent(options.projectId);
+  let hubConfirmedFirestoreMatch = false;
 
   try {
     if (safeHub) {
       try {
-        const hubRes = await fetch(`http://${safeHub}/emulators`, { signal: controller.signal });
-        if (hubRes.ok && (hubRes.headers.get("content-type") || "").includes("application/json")) {
+        const hubRes = await fetchWithTimeout(
+          `http://${safeHub}/emulators`,
+          { headers: { Accept: "application/json" } },
+          hubTimeoutMs
+        );
+        const hubContentType = (hubRes.headers.get("content-type") || "").toLowerCase();
+        if (hubRes.ok && hubContentType.includes("application/json")) {
           const emulators = (await hubRes.json()) as Record<string, { host?: string; port?: number }>;
           const hubFs = emulators?.firestore;
           if (hubFs?.host) {
@@ -176,22 +267,26 @@ export async function verifyCloudFirestoreEmulatorHandshake(options: {
               reason: `Hub local reportou porta divergente (${hubFs.port}) da porta esperada (${validated.port}).`,
             };
           }
+          if (hubFs?.port === validated.port) {
+            hubConfirmedFirestoreMatch = true;
+          }
         }
       } catch {
         // Segue para validação HTTP direta no endpoint do Firestore Emulator
       }
     }
 
-    const res = await fetch(rootUrl, { signal: controller.signal });
+    const res = await fetchWithTimeout(rootUrl, {}, timeoutMs);
     const contentType = res.headers.get("content-type") || "";
+    const contentTypeLower = contentType.toLowerCase();
     const bodyText = await res.text();
 
-    if (contentType.includes("text/html") || bodyText.trimStart().startsWith("<")) {
+    if (contentTypeLower.includes("text/html") || bodyText.trimStart().startsWith("<")) {
       return {
         isReady: false,
         host: validated.host,
         port: validated.port,
-        reason: `Endpoint ${rootUrl} respondeu HTML (${contentType || `HTTP ${res.status}`}), indicando servidor web e não Cloud Firestore Emulator. Trecho: "${bodyText.slice(0, 100)}"`,
+        reason: `Endpoint ${rootUrl} respondeu HTML (${contentType || `HTTP ${res.status}`}), indicando servidor web e não Cloud Firestore Emulator. Trecho: "${sanitizeSnippet(bodyText)}"`,
       };
     }
 
@@ -205,21 +300,85 @@ export async function verifyCloudFirestoreEmulatorHandshake(options: {
     }
 
     if (res.ok && bodyText.trim() === "Ok") {
-      const restProbe = await fetch(
-        `http://${validated.host}:${validated.port}/v1/projects/${options.projectId}/databases/(default)/documents`,
-        { signal: controller.signal }
-      );
-      const restContentType = restProbe.headers.get("content-type") || "";
-      if (restContentType.includes("application/json")) {
-        return { isReady: true, host: validated.host, port: validated.port };
+      const probes: Array<{
+        path: string;
+        headers: Record<string, string>;
+        validate: (status: number, payload: unknown) => boolean;
+      }> = [
+        {
+          path: `/emulator/v1/projects/${encodedProjectId}:ruleCoverage`,
+          headers: { Accept: "application/json" },
+          validate: isValidRuleCoveragePayload,
+        },
+        {
+          path: `/v1/projects/${encodedProjectId}/databases/(default)/documents/__emulator_handshake__`,
+          headers: {
+            Accept: "application/json",
+            Authorization: "Bearer owner",
+          },
+          validate: isValidCollectionProbePayload,
+        },
+        {
+          path: `/v1/projects/${encodedProjectId}/databases/(default)/documents`,
+          headers: { Accept: "application/json" },
+          validate: isValidDocumentsRootPayload,
+        },
+      ];
+
+      const diagnostics: HandshakeProbeDiagnostic[] = [];
+
+      for (const probe of probes) {
+        try {
+          const probeRes = await fetchWithTimeout(
+            `http://${validated.host}:${validated.port}${probe.path}`,
+            { method: "GET", headers: probe.headers },
+            timeoutMs
+          );
+          const probeContentType = probeRes.headers.get("content-type") || "";
+          const probeContentTypeLower = probeContentType.toLowerCase();
+          const probeBody = await probeRes.text();
+          const isHtml =
+            probeContentTypeLower.includes("text/html") || probeBody.trimStart().startsWith("<");
+
+          if (!isHtml && probeContentTypeLower.includes("application/json")) {
+            const parsed = parseJsonSafe(probeBody);
+            if (parsed.ok && probe.validate(probeRes.status, parsed.value)) {
+              return { isReady: true, host: validated.host, port: validated.port };
+            }
+          }
+
+          diagnostics.push({
+            path: probe.path,
+            ok: false,
+            status: probeRes.status,
+            contentType: probeContentType,
+            snippet: sanitizeSnippet(probeBody),
+          });
+        } catch (probeErr: any) {
+          diagnostics.push({
+            path: probe.path,
+            ok: false,
+            error: probeErr?.message || "falha de rede/timeout no probe",
+          });
+        }
       }
+
+      const hubNote = safeHub
+        ? `hubConfirmouPorta=${hubConfirmedFirestoreMatch}`
+        : "hub=não-informado";
+      return {
+        isReady: false,
+        host: validated.host,
+        port: validated.port,
+        reason: `Endpoint ${rootUrl} respondeu HTTP ${res.status} ("Ok", ${contentType || "sem content-type"}, ${hubNote}), mas nenhum probe somente-leitura confirmou assinatura JSON do Cloud Firestore Emulator. Probes: ${formatProbeDiagnostics(diagnostics)}`,
+      };
     }
 
     return {
       isReady: false,
       host: validated.host,
       port: validated.port,
-      reason: `Endpoint ${rootUrl} respondeu HTTP ${res.status} sem assinatura válida do Cloud Firestore Emulator. Trecho: "${bodyText.slice(0, 100)}"`,
+      reason: `Endpoint ${rootUrl} respondeu HTTP ${res.status} sem assinatura válida do Cloud Firestore Emulator. Trecho: "${sanitizeSnippet(bodyText)}"`,
     };
   } catch (err: any) {
     return {
@@ -228,7 +387,5 @@ export async function verifyCloudFirestoreEmulatorHandshake(options: {
       port: validated.port,
       reason: err?.message || `Conexão recusada ao emulador local (${validated.hostAndPort})`,
     };
-  } finally {
-    clearTimeout(timeoutId);
   }
 }

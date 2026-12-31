@@ -292,4 +292,148 @@ describe("ETAPA 2.1.5 — Isolamento e Preparação do Ambiente do Firestore Emu
     expect(runner.parseCliArgs([])).toEqual({ checkOnly: false });
     expect(() => runner.parseCliArgs(["--unknown-flag"])).toThrow(/Parâmetro\(s\) inválido\(s\)/);
   });
+
+  it("10. Handshake aceita 'Ok\\n' quando /documents raiz retorna 404 texto puro mas :ruleCoverage responde JSON válido do Emulator", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url === "/") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("Ok\n");
+        return;
+      }
+      if (req.url === "/v1/projects/localiza-plus-emulator-test/databases/(default)/documents") {
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("Not Found");
+        return;
+      }
+      if (req.url === "/emulator/v1/projects/localiza-plus-emulator-test:ruleCoverage") {
+        res.writeHead(200, { "Content-Type": "Application/JSON; charset=utf-8" });
+        res.end(JSON.stringify({ rules: { files: [] }, report: {} }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+
+    try {
+      const res = await verifyCloudFirestoreEmulatorHandshake({
+        host: "127.0.0.1",
+        port,
+        projectId: "localiza-plus-emulator-test",
+        hubHost: "",
+      });
+      expect(res.isReady).toBe(true);
+      expect(res.port).toBe(port);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("11. Handshake aceita 'Ok' quando probe de coleção __emulator_handshake__ retorna erro proto 403 do Firestore com Content-Type em maiúsculas", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url === "/") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("Ok");
+        return;
+      }
+      if (
+        req.url ===
+        "/v1/projects/demo-localiza-homologation/databases/(default)/documents/__emulator_handshake__"
+      ) {
+        expect(req.headers.authorization).toBe("Bearer owner");
+        res.writeHead(403, { "Content-Type": "Application/JSON; charset=utf-8" });
+        res.end(
+          JSON.stringify({
+            error: {
+              code: 403,
+              message: "Missing or insufficient permissions.",
+              status: "PERMISSION_DENIED",
+            },
+          })
+        );
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "text/plain" }).end("Not Found");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+
+    try {
+      const res = await verifyCloudFirestoreEmulatorHandshake({
+        host: "127.0.0.1",
+        port,
+        projectId: "demo-localiza-homologation",
+        hubHost: "",
+      });
+      expect(res.isReady).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("12. Handshake rejeita servidor genérico 'Ok' com JSON arbitrário ou HTML nos probes e reporta diagnóstico detalhado", async () => {
+    const fakeJsonServer = http.createServer((req, res) => {
+      if (req.url === "/") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("Ok");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, service: "generic-api" }));
+    });
+    await new Promise<void>((resolve) => fakeJsonServer.listen(0, "127.0.0.1", () => resolve()));
+    const jsonPort = (fakeJsonServer.address() as AddressInfo).port;
+
+    try {
+      const res = await verifyCloudFirestoreEmulatorHandshake({
+        host: "127.0.0.1",
+        port: jsonPort,
+        projectId: "demo-localiza-homologation",
+        hubHost: "",
+      });
+      expect(res.isReady).toBe(false);
+      expect(res.reason).toContain("Probes:");
+      expect(res.reason).toContain(":ruleCoverage -> HTTP 200");
+      expect(res.reason).toContain("__emulator_handshake__ -> HTTP 200");
+      expect(res.reason).toContain("/databases/(default)/documents -> HTTP 200");
+    } finally {
+      await new Promise<void>((resolve) => fakeJsonServer.close(() => resolve()));
+    }
+
+    const fakeHtmlProbeServer = http.createServer((req, res) => {
+      if (req.url === "/") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("Ok");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<html><body>Proxy</body></html>");
+    });
+    await new Promise<void>((resolve) =>
+      fakeHtmlProbeServer.listen(0, "127.0.0.1", () => resolve())
+    );
+    const htmlProbePort = (fakeHtmlProbeServer.address() as AddressInfo).port;
+
+    try {
+      const res = await verifyCloudFirestoreEmulatorHandshake({
+        host: "127.0.0.1",
+        port: htmlProbePort,
+        projectId: "demo-localiza-homologation",
+        hubHost: "",
+      });
+      expect(res.isReady).toBe(false);
+      expect(res.reason).toContain("text/html");
+    } finally {
+      await new Promise<void>((resolve) => fakeHtmlProbeServer.close(() => resolve()));
+    }
+  });
+
+  it("13. claimsRulesHomologation falha explicitamente quando FIRESTORE_EMULATOR_HOST está definido e o handshake falha", () => {
+    const claimsContent = fs.readFileSync(
+      path.join(ROOT_DIR, "src/__tests__/claimsRulesHomologation.test.ts"),
+      "utf8"
+    );
+    expect(claimsContent).toContain("if (process.env.FIRESTORE_EMULATOR_HOST)");
+    expect(claimsContent).toContain("throw new Error(");
+  });
 });
